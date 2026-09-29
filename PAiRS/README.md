@@ -60,6 +60,31 @@ PAiRS registers its analysis functions as native VS Code Language Model Tools, s
 
 On every activation, PAiRS writes `.claude/skills/pairs/SKILL.md` into the workspace. If you use Claude Code in that workspace, it auto-discovers this skill and drives the same functionality through the `pairs` CLI instead of an in-process tool call. This file is regenerated on each activation to track your installed extension version — don't hand-edit it.
 
+### MCP server (Claude Code, Cursor, Codex, Gemini CLI, etc.)
+
+For any MCP-capable client, `pairs mcp` runs PAiRS as a standalone MCP server over stdio. It exposes every tool in §4 automatically (`find_symbol`, `outline`, `impact`, `rename_symbol`, …) with the same descriptions and JSON Schemas the VS Code Language Model Tools use, backed by the same `.pairs/index.db` store. It indexes the workspace on startup, then keeps the index fresh in the background for the life of the session (the same watch machinery as `pairs watch`).
+
+**Claude Code:**
+
+```
+claude mcp add pairs -- pairs mcp
+```
+
+**Generic `mcpServers` config** (Cursor, Codex, Gemini CLI, or any other MCP client's config file):
+
+```json
+{
+  "mcpServers": {
+    "pairs": {
+      "command": "pairs",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Pass `--root <dir>` if the server should index a workspace other than its own cwd, e.g. `"args": ["mcp", "--root", "/path/to/repo"]`.
+
 ## 3. Using the `pairs` CLI
 
 The extension bundles a CLI (`dist/cli.js`) for terminal use, CI pipelines, and Claude Code. If you have the repo/npm package rather than just the `.vsix`, it's exposed as the `pairs` binary. Run all commands from your workspace root — the index lives at `./.pairs/index.db` relative to your current directory.
@@ -74,6 +99,7 @@ pairs <command> [args]
 | `stats` | `pairs stats` | Index size and resolution quality (files, symbols, edges, fuzzy rate) as JSON. |
 | `find` (via `query`) | `pairs query '<sql>'` | Raw read-only SQL against the graph schema (`File`, `Symbol`, `Edge`, `PendingRef`) for anything not covered by a dedicated command. |
 | `watch` | `pairs watch` | Indexes once, then watches the workspace and incrementally re-indexes on save. `Ctrl-C` to stop. |
+| `mcp` | `pairs mcp [--root <dir>]` | Runs PAiRS as an MCP server over stdio for any MCP-capable client (Claude Code, Cursor, Codex, Gemini CLI, …) — see §2. |
 | `files` | `pairs files [pattern] [--paths] [--naked]` | Lists/searches indexed non-source filenames (a glob like `*.txt` or `Pic*.svg`). `--paths` also matches against full paths. |
 | `read` | `pairs read <path> [startLine] [endLine]` | Prints a file, or a 1-indexed inclusive line range. Out-of-range values clamp rather than error. |
 

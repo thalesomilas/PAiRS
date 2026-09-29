@@ -111,6 +111,21 @@ async function renderToolJson(
 async function main(): Promise<void> {
   const [, , command, ...rest] = process.argv;
   const root = process.cwd();
+
+  // `pairs mcp` hands off to the separate dist/mcp-server.js bundle instead
+  // of running in this process: the MCP SDK is kept out of the plain CLI
+  // bundle (see esbuild.mjs), and the MCP server manages its own store/watch
+  // lifecycle (adapters/mcp/serverCli.ts) rather than sharing this process's.
+  // Handled before the store is opened below — no reason for this process to
+  // also hold a SQLite connection it will never use.
+  if (command === 'mcp') {
+    const { spawnSync } = await import('node:child_process');
+    const mcpEntry = path.join(__dirname, 'mcp-server.js');
+    const result = spawnSync(process.execPath, [mcpEntry, ...rest], { stdio: 'inherit' });
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+
   const dbPath = path.join(root, '.pairs', 'index.db');
   // This file ships bundled as dist/cli.js, so grammars/queries sit alongside
   // it in dist/ — resolve from __dirname, not from the src/ tree layout.
@@ -431,7 +446,7 @@ async function main(): Promise<void> {
         // Every tool defaults to JSON output (see renderToolJson above);
         // --naked switches to the original prose rendering.
         process.stderr.write(
-          `Usage: pairs <index|query|stats|watch|files|read|${Object.keys(codeToolSchemas).join('|')}> [...args] [--naked]\n`
+          `Usage: pairs <index|query|stats|watch|mcp|files|read|${Object.keys(codeToolSchemas).join('|')}> [...args] [--naked]\n`
         );
         process.exitCode = 1;
     }
