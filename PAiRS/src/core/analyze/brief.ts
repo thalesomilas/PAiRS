@@ -19,7 +19,7 @@
 
 import type { CodeStore } from '../../store/graph/codeStore';
 import type { CodeLang, SymbolRecord } from '../indexer/types';
-import { ENTRY_POINT_NAMES } from '../indexer/types';
+import { ENTRY_POINT_NAMES, TEST_PATH_REGEX_SQL } from '../indexer/types';
 import { moduleMap } from './moduleMap';
 import type { ModuleMap } from './moduleMap';
 
@@ -66,7 +66,13 @@ const HUB_MAX = 5;
 const MAX_SUBSYSTEMS = 6;
 const MAX_ENTRY_POINTS = 8;
 
-/** Per-symbol incoming reference-edge count (fan-in), for hub ranking. Excludes self-file edges' noise not at all — fan-in across the whole workspace is the point. */
+/**
+ * Per-symbol incoming reference-edge count (fan-in), for hub ranking.
+ * Excludes test-originated edges (Edge.test — the same flag executors.ts's
+ * boundary query excludes on): a hub ranking that counts a symbol's own test
+ * file calling it isn't measuring how central the symbol is to the rest of
+ * the codebase.
+ */
 async function fanInBySymbol(store: CodeStore, symbolIds: number[]): Promise<Map<number, number>> {
   const out = new Map<number, number>();
   if (symbolIds.length === 0) return out;
@@ -84,6 +90,7 @@ async function fanInBySymbol(store: CodeStore, symbolIds: number[]): Promise<Map
       `SELECT e.dst AS id, COUNT(*) AS n FROM Edge e
        WHERE e.dst IN (${chunk.map(() => '?').join(',')})
          AND e.kind IN ('CALLS','READS','WRITES','IMPLEMENTS','EXTENDS','REFERENCES')
+         AND COALESCE(e.test, 0) = 0
        GROUP BY e.dst`,
       params
     );
@@ -128,14 +135,27 @@ async function buildSubsystems(store: CodeStore, map: ModuleMap): Promise<BriefS
       [...modules].sort((a, b) => (metricOf.get(b)?.files ?? 0) - (metricOf.get(a)?.files ?? 0) || a.localeCompare(b))[0] ??
       modules[0]!;
 
-    // Hub candidates: exported/public-ish symbols declared under this
-    // subsystem's modules. Restricting to files under these module prefixes
-    // keeps the query cheap without a new index.
+    // Hub candidates: symbols declared under this subsystem's modules,
+    // restricted to kinds that read as a public API surface (class/
+    // struct/interface/enum/trait/function/method — not field/var/param/
+    // const/static/macro, which are rarely what an agent orienting on a
+    // subsystem wants pointed at first). Also excludes:
+    //  - symbols in test files (isTestPath's regex, reused via the
+    //    regexp_matches SQL function rules already register — a test's
+    //    helper functions aren't the subsystem's public hubs);
+    //  - symbols nested inside a function/method body (parentId's parent
+    //    has kind function/method) — a local closure or an object literal's
+    //    method (e.g. `indexAdd.push`) isn't a top-level or class-member API
+    //    even though the extractor gives it a qualified name that looks
+    //    like one.
+    // Restricting to files under these module prefixes keeps the query
+    // cheap without a new index.
     const likeClauses = modules.map(() => `f.path LIKE ? ESCAPE '\\'`).join(' OR ');
     const likeParams: Record<string, unknown> = {};
     modules.forEach((m, idx) => {
       likeParams[`m${idx}`] = `${m.replace(/[\\%_]/g, (ch) => `\\${ch}`)}/%`;
     });
+    const HUB_KINDS = "'class','struct','interface','enum','trait','function','method'";
     const rows =
       modules.length === 0
         ? []
@@ -143,9 +163,14 @@ async function buildSubsystems(store: CodeStore, map: ModuleMap): Promise<BriefS
             `SELECT s.id AS id, s.name AS name, s.qualified AS qualified, s.kind AS kind, s.lang AS lang,
                     s.startLine AS startLine, s.endLine AS endLine, s.signature AS signature, s.doc AS doc,
                     s.file AS file, s.exported AS exported
-             FROM Symbol s JOIN File f ON f.id = s.fileId
-             WHERE s.kind <> 'module' AND (${likeClauses})`,
-            likeParams
+             FROM Symbol s
+             JOIN File f ON f.id = s.fileId
+             LEFT JOIN Symbol p ON p.id = s.parentId
+             WHERE s.kind IN (${HUB_KINDS})
+               AND (${likeClauses})
+               AND NOT regexp_matches(f.path, ?)
+               AND (p.id IS NULL OR p.kind NOT IN ('function','method'))`,
+            { ...likeParams, testPathRe: TEST_PATH_REGEX_SQL }
           );
     const candidates = rows as unknown as Array<SymbolRecord & { id: number }>;
     const fanIn = await fanInBySymbol(
@@ -208,7 +233,22 @@ async function findEntryPoints(store: CodeStore): Promise<BriefEntryPoint[]> {
     }
   }
 
+  // src/ entry points first, scripts/ last: a `main`/`activate` under src/
+  // is the workspace's real entry surface; the same names under scripts/
+  // are usually one-off build/sync tooling — worth knowing about, but not
+  // where an agent orienting on the codebase should look first. Stable
+  // sort (Array.prototype.sort is stable) keeps each pass's internal order
+  // (ENTRY_POINT_NAMES hits first, then exported-no-callers) within a tier.
+  out.sort((a, b) => folderRank(a.symbol.file) - folderRank(b.symbol.file));
+
   return out.slice(0, MAX_ENTRY_POINTS);
+}
+
+/** src/ first, everything else in the middle, scripts/ last — see findEntryPoints. */
+function folderRank(file: string): number {
+  if (file === 'scripts' || file.startsWith('scripts/')) return 2;
+  if (file === 'src' || file.startsWith('src/')) return 0;
+  return 1;
 }
 
 export async function buildBrief(store: CodeStore): Promise<Brief> {
@@ -242,8 +282,15 @@ function suggestCommands(map: ModuleMap, entryPoints: BriefEntryPoint[]): string
     const c = map.cycles[0]!;
     out.push(`pairs module_map --boundary "${c[0]} -> ${c[1] ?? c[0]}"  # inspect the first module cycle`);
   }
-  const seed = entryPoints[0]?.symbol.qualified || entryPoints[0]?.symbol.name;
-  if (seed) out.push(`pairs context_pack "${seed}"  # orient around a likely entry point`);
+  const seedEntry = entryPoints[0];
+  if (seedEntry) {
+    // A bare name (e.g. "main") is frequently declared in several files —
+    // context_pack would report all of them. Disambiguate with the file:
+    // --path targets the entry point's own file, which for an entry-point
+    // symbol (main/activate/an unreferenced exported function) reliably
+    // means "this declaration", the same one the brief just pointed at.
+    out.push(`pairs context_pack --path "${seedEntry.symbol.file}"  # orient around a likely entry point`);
+  }
   if (map.drift.length > 0) {
     const d = map.drift[0]!;
     out.push(`pairs module_map --boundary "${d.from} -> ${d.to}"  # inspect the heaviest cross-subsystem edge`);
@@ -278,7 +325,7 @@ export function renderBrief(b: Brief): string {
     lines.push('  (none detected — single module or no cross-module dependencies indexed)');
   } else {
     for (const s of b.subsystems) {
-      lines.push(`  subsystem ${s.id} (L${s.layer}, ${s.modules.length} module(s), main: ${s.mainFolder}): ${s.modules.join(', ')}`);
+      lines.push(`  ${s.mainFolder} (L${s.layer}, ${s.modules.length} module(s)): ${s.modules.join(', ')}`);
       if (s.hubs.length === 0) {
         lines.push('    hubs: (none with in-workspace callers)');
       } else {

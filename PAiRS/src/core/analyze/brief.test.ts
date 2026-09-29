@@ -70,6 +70,109 @@ describe('buildBrief', () => {
   });
 });
 
+describe('buildBrief hub filtering (architect review fixes)', () => {
+  it('excludes symbols declared in test files from subsystem hubs, even when heavily referenced', async () => {
+    const { store } = await indexProject({
+      'src/util/helper.ts': `
+        export function helper() {
+          return 1;
+        }
+      `,
+      'src/util/helper.test.ts': `
+        import { helper } from './helper';
+        export function fakeExtractor() {
+          helper();
+          helper();
+          helper();
+          return fakeExtractor;
+        }
+        fakeExtractor();
+        fakeExtractor();
+        fakeExtractor();
+      `,
+    });
+
+    const brief = await buildBrief(store);
+    const allHubNames = brief.subsystems.flatMap((s) => s.hubs.map((h) => h.symbol.qualified || h.symbol.name));
+    expect(allHubNames).not.toContain('fakeExtractor');
+    expect(allHubNames.some((n) => n.includes('fakeExtractor'))).toBe(false);
+  });
+
+  it('excludes symbols nested inside a function/method body from subsystem hubs', async () => {
+    const { store } = await indexProject({
+      'src/store/indexAdd.ts': `
+        export class Store {
+          static indexAdd(): void {
+            const push = (x: number): number => x + 1;
+            push(1);
+            push(2);
+            push(3);
+            push(4);
+          }
+        }
+      `,
+      'src/main.ts': `
+        import { Store } from './store/indexAdd';
+        Store.indexAdd();
+        Store.indexAdd();
+      `,
+    });
+
+    const brief = await buildBrief(store);
+    const allHubNames = brief.subsystems.flatMap((s) => s.hubs.map((h) => h.symbol.qualified || h.symbol.name));
+    // The nested closure `push` has high in-function fan-in but is not a
+    // top-level or class-member symbol — it must never surface as a hub.
+    expect(allHubNames.some((n) => n.includes('push'))).toBe(false);
+    // The containing method itself is a legitimate top-level/class-member
+    // symbol and remains eligible.
+    expect(allHubNames.some((n) => n.includes('indexAdd'))).toBe(true);
+  });
+});
+
+describe('suggestCommands entry-point disambiguation', () => {
+  it('suggests context_pack --path (not a bare name) for the seed entry point', async () => {
+    const { store } = await indexProject({
+      'src/main.ts': `
+        export function main() {
+          return 1;
+        }
+      `,
+      'src/other.ts': `
+        export function main() {
+          return 2;
+        }
+      `,
+    });
+
+    const brief = await buildBrief(store);
+    const pathCmd = brief.suggestedCommands.find((c) => c.includes('context_pack'));
+    expect(pathCmd).toBeDefined();
+    expect(pathCmd).toContain('--path');
+    // Must not be the ambiguous bare-name form that matches both main()s.
+    expect(pathCmd).not.toMatch(/context_pack "main"/);
+  });
+
+  it('sorts entry points with src/ ahead of scripts/, so the suggested command targets a src/ file', async () => {
+    const { store } = await indexProject({
+      'scripts/build.ts': `
+        export function main() {
+          return 1;
+        }
+      `,
+      'src/index.ts': `
+        export function main() {
+          return 2;
+        }
+      `,
+    });
+
+    const brief = await buildBrief(store);
+    expect(brief.entryPoints[0]?.symbol.file.startsWith('src/')).toBe(true);
+    const pathCmd = brief.suggestedCommands.find((c) => c.includes('context_pack'));
+    expect(pathCmd).toContain('src/index.ts');
+  });
+});
+
 describe('renderBrief size cap', () => {
   it('truncates prose that would exceed the budget, cutting at a newline and noting truncation', () => {
     const hugeBrief: Brief = {
@@ -118,7 +221,7 @@ describe('renderBrief size cap', () => {
       layoutAgreementPct: 55,
       suggestedCommands: [
         'pairs module_map --boundary "src/a -> src/b"  # inspect the first module cycle',
-        'pairs context_pack "entry0"  # orient around a likely entry point',
+        'pairs context_pack --path "src/entry0.ts"  # orient around a likely entry point',
         'pairs module_map  # full subsystem/cycle/drift view',
       ],
     };
