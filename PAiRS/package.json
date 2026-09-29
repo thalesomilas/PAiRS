@@ -74,6 +74,7 @@
               "analyze",
               "rename_symbol",
               "grep_symbols",
+              "brief",
               "context_pack"
             ]
           },
@@ -648,6 +649,22 @@
           "required": [
             "pattern"
           ]
+        }
+      },
+      {
+        "name": "pairs_brief",
+        "displayName": "PAiRS: workspace brief (orientation)",
+        "toolReferenceName": "pairsBrief",
+        "modelDescription": "One-time orientation of the whole workspace: languages with file/symbol counts and fuzzy rate, subsystems with their dependency layer, main folder, and 3-5 highest-fan-in hub symbols, likely entry points (main/activate-style names and exported symbols with no in-workspace caller), cycle and drift counts, and suggested next commands. Derived entirely from the index (no LLM calls) and capped to a few thousand characters. Call this ONCE at the start of a session on an unfamiliar workspace INSTEAD of open-ended grep/Read exploration — then use find_symbol/impact/module_map for anything specific it surfaces.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Name of the workspace folder to target when multiple are open. Omit to use the first/only workspace folder."
+            }
+          }
         }
       },
       {

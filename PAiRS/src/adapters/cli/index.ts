@@ -24,6 +24,7 @@ import { collectDiffHunks } from '../../platform/gitDiff';
 import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
 import {
   jsonAnalyze,
+  jsonBrief,
   jsonContextPack,
   jsonDiffImpact,
   jsonFileDeps,
@@ -37,8 +38,18 @@ import {
   jsonRenameSymbol,
   jsonWhoCalls,
 } from './json';
+import { runPreToolUseHook } from './hook';
+import { setupClaude } from './setup';
 
 const MAX_READ_BYTES = 1024 * 1024;
+
+/** `pairs brief --write`: persists the prose brief to `.pairs/BRIEF.md` alongside the index it was derived from. */
+async function writeBriefFile(root: string, prose: string): Promise<void> {
+  const briefPath = path.join(root, '.pairs', 'BRIEF.md');
+  await fs.mkdir(path.dirname(briefPath), { recursive: true });
+  await fs.writeFile(briefPath, `${prose}\n`, 'utf8');
+  process.stderr.write(`Wrote ${path.relative(root, briefPath)}\n`);
+}
 
 /** CLI arg → tool input, per tool: positional args mapped to the schema's fields in order. */
 const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
@@ -61,6 +72,11 @@ const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
   // "somefile.ts" as a symbol name. Use --path to pass a file instead — see
   // the --path handling below.
   context_pack: ['name', 'limit'],
+  // No positional args — brief takes only workspaceFolder, which isn't a CLI
+  // concern (single workspace root per process). `--write` is handled
+  // separately, before the generic dispatch, since it writes a file rather
+  // than choosing an output format.
+  brief: [],
 };
 
 /** Fields that are numbers in the zod schema — CLI positionals arrive as strings. */
@@ -103,6 +119,8 @@ async function renderToolJson(
       return jsonGrepSymbols(store, data as CodeToolInput<'grep_symbols'>);
     case 'context_pack':
       return jsonContextPack(store, data as CodeToolInput<'context_pack'>);
+    case 'brief':
+      return jsonBrief(store, data as CodeToolInput<'brief'>);
   }
 }
 
@@ -111,6 +129,38 @@ async function renderToolJson(
 async function main(): Promise<void> {
   const [, , command, ...rest] = process.argv;
   const root = process.cwd();
+
+  // `hook`/`setup` are handled before the store is opened: the hook must
+  // stay read-only and silent when `.pairs/index.db` doesn't exist yet
+  // (SqliteCodeStore.open() below calls migrate(), which would create it —
+  // exactly the write side effect a fail-open PreToolUse hook must not have),
+  // and `setup` doesn't touch the index at all.
+  if (command === 'hook') {
+    if (rest[0] === 'pretooluse') {
+      await runPreToolUseHook(root);
+      return;
+    }
+    process.stderr.write('Usage: pairs hook pretooluse\n');
+    process.exitCode = 1;
+    return;
+  }
+  if (command === 'setup') {
+    if (rest[0] === 'claude') {
+      const result = await setupClaude(root);
+      if (result.created) {
+        process.stderr.write(`Created ${path.relative(root, result.settingsPath)} with the PAiRS PreToolUse hook.\n`);
+      } else if (result.changed) {
+        process.stderr.write(`Added the PAiRS PreToolUse hook to ${path.relative(root, result.settingsPath)}.\n`);
+      } else {
+        process.stderr.write(`${path.relative(root, result.settingsPath)} already has the PAiRS PreToolUse hook — no change.\n`);
+      }
+      return;
+    }
+    process.stderr.write('Usage: pairs setup claude\n');
+    process.exitCode = 1;
+    return;
+  }
+
   const dbPath = path.join(root, '.pairs', 'index.db');
   // This file ships bundled as dist/cli.js, so grammars/queries sit alongside
   // it in dist/ — resolve from __dirname, not from the src/ tree layout.
@@ -247,6 +297,14 @@ async function main(): Promise<void> {
           raw.kinds = requested;
         }
       }
+      let writeBrief = false;
+      if (toolName === 'brief') {
+        const idx = rest.indexOf('--write');
+        if (idx !== -1) {
+          rest.splice(idx, 1);
+          writeBrief = true;
+        }
+      }
       if (toolName === 'diff_impact') {
         const stagedIdx = rest.indexOf('--staged');
         if (stagedIdx !== -1) {
@@ -296,14 +354,24 @@ async function main(): Promise<void> {
                 ? ' [--regex] [--naked]'
                 : toolName === 'context_pack'
                   ? ' [--path <file>] [--naked]'
-                  : ' [--naked]';
+                  : toolName === 'brief'
+                    ? ' [--write] [--naked]'
+                    : ' [--naked]';
         process.stderr.write(`Usage: pairs ${toolName} ${fields.map((f) => `<${f}>`).join(' ')}${suffix}\n`);
         process.stderr.write(`${parsed.error.message}\n`);
         process.exitCode = 1;
       } else if (naked) {
         const out = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed.data);
+        if (writeBrief) await writeBriefFile(root, out);
         process.stdout.write(`${out}\n`);
       } else {
+        if (writeBrief) {
+          // BRIEF.md is always the prose form — the file exists to be read by
+          // an agent once per session, not parsed as data (jsonBrief already
+          // serves that case for scripting).
+          const prose = await (executors.brief as () => Promise<string>)();
+          await writeBriefFile(root, prose);
+        }
         const data = await renderToolJson(store, root, toolName, parsed.data);
         process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
       }
@@ -431,7 +499,7 @@ async function main(): Promise<void> {
         // Every tool defaults to JSON output (see renderToolJson above);
         // --naked switches to the original prose rendering.
         process.stderr.write(
-          `Usage: pairs <index|query|stats|watch|files|read|${Object.keys(codeToolSchemas).join('|')}> [...args] [--naked]\n`
+          `Usage: pairs <index|query|stats|watch|files|read|hook|setup|${Object.keys(codeToolSchemas).join('|')}> [...args] [--naked]\n`
         );
         process.exitCode = 1;
     }

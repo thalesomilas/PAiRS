@@ -17,6 +17,7 @@ import type { DiffHunk } from '../../core/analyze/diffImpact';
 import { hierarchy } from '../../core/analyze/hierarchy';
 import { moduleMap, moduleKeyOf } from '../../core/analyze/moduleMap';
 import { planRename, applyPlan } from '../../core/tools/rename';
+import { buildBrief } from '../../core/analyze/brief';
 import type { CodeToolInput } from '../../core/tools/tools';
 
 function isAmbiguous(x: SymbolRecord[] | AmbiguousSymbol): x is AmbiguousSymbol {
@@ -297,6 +298,11 @@ export async function jsonGrepSymbols(store: CodeStore, input: CodeToolInput<'gr
     limit: input.limit,
   });
   return { pattern: input.pattern, isRegex: input.isRegex, total: symbols.length, symbols };
+}
+
+/** brief: the same derived data renderBrief() turns into prose, as structured JSON. */
+export async function jsonBrief(store: CodeStore, _input: CodeToolInput<'brief'>): Promise<unknown> {
+  return buildBrief(store);
 }
 
 /**

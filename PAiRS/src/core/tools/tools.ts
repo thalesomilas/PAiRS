@@ -265,6 +265,20 @@ export const codeToolSchemas = {
     }),
   },
 
+  brief: {
+    description:
+      'One-time orientation of the whole workspace: languages with file/symbol counts and fuzzy rate, ' +
+      'subsystems with their dependency layer, main folder, and 3-5 highest-fan-in hub symbols, likely ' +
+      'entry points (main/activate-style names and exported symbols with no in-workspace caller), cycle ' +
+      'and drift counts, and suggested next commands. Derived entirely from the index (no LLM calls) and ' +
+      'capped to a few thousand characters. Call this ONCE at the start of a session on an unfamiliar ' +
+      'workspace INSTEAD of open-ended grep/Read exploration — then use find_symbol/impact/module_map for ' +
+      'anything specific it surfaces.',
+    input: z.object({
+      workspaceFolder,
+    }),
+  },
+
   context_pack: {
     description:
       'One assembled bundle for a symbol or file: its definition, direct callers, direct ' +

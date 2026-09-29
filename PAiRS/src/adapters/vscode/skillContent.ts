@@ -24,6 +24,11 @@ renamed-import references grep misses and understands module structure.
 
 Copilot has direct access to PAiRS tools — use these for navigation and refactoring:
 
+- **brief** — call this FIRST, once per session, before any open-ended grep/Read
+  exploration. One-shot orientation of the whole workspace: languages and size,
+  detected subsystems with their hub symbols and layer order, likely entry
+  points, cycle/drift counts, and 3 suggested next commands — all derived from
+  the index, no LLM summarization. Capped at ~6,000 characters.
 - **find_symbol** — locate where a symbol is defined (by name, bare or qualified).
   Pass \`preview: true\` to also get each hit's doc line and first body lines —
   that usually answers "is this the right symbol?" without a follow-up Read.
@@ -63,6 +68,9 @@ Copilot has direct access to PAiRS tools — use these for navigation and refact
 
 For automation and CI/CD, use \`pairs\` commands:
 
+- \`pairs brief [--write] [--naked]\` — one-shot workspace orientation (languages,
+  subsystems + hubs, entry points, cycles/drift, suggested next commands).
+  Call this before ad-hoc exploration. \`--write\` also saves it to \`.pairs/BRIEF.md\`.
 - \`pairs find_symbol <name> [--preview]\` — locate a definition. \`--preview\` adds the doc line and first body lines, which usually removes the follow-up Read.
 - \`pairs get_symbol <name>\` — full declaration: signature, doc, a body excerpt, and members.
 - \`pairs impact <name> [depth] [--kinds CALLS,READS] [--json]\` — blast radius (same as the tool above). \`--kinds\` restricts the walk to specific edge kinds. Prints prose like every other CLI tool by default; pass \`--json\` for the structured result (breaking change from the old bare-JSON default — update any script that parsed \`pairs impact\` output directly).
@@ -73,6 +81,9 @@ For automation and CI/CD, use \`pairs\` commands:
 
 ## When to Use PAiRS
 
+- **Starting a task** — call \`brief\` once first; it answers "what is this
+  codebase" so you don't burn several find_symbol/module_map calls figuring
+  it out yourself.
 - **Finding definitions** — \`find_symbol\` / \`outline\` instead of grep/Read. Add
   \`preview: true\` to \`find_symbol\` when you would otherwise Read the file next.
 - **Checking impact before a change** — \`impact\` shows callers, readers, type

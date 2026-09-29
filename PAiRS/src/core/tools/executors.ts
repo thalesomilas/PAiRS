@@ -17,6 +17,7 @@ import type { DiffHunk } from '../analyze/diffImpact';
 import { hierarchy } from '../analyze/hierarchy';
 import { moduleMap, moduleKeyOf } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
+import { buildBrief, renderBrief } from '../analyze/brief';
 import { planRename, applyPlan } from './rename';
 import type { CodeToolInput, CodeToolName } from './tools';
 
@@ -698,6 +699,11 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       });
       if (symbols.length === 0) return `No symbols match "${input.pattern}"${input.isRegex ? ' (regex)' : ''}.`;
       return `${symbols.length} symbol(s) match "${input.pattern}"${input.isRegex ? ' (regex)' : ''}:\n` + symbols.map((s) => `  - ${cite(s)}`).join('\n');
+    },
+
+    async brief() {
+      const b = await buildBrief(store);
+      return renderBrief(b);
     },
 
     async context_pack(input) {
