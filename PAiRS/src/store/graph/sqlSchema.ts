@@ -26,7 +26,13 @@
  * type-reference REFERENCES edges, and static `Cls.method()` receiver types —
  * existing indexes lack these edges and are dropped/rebuilt on version mismatch.
  */
-export const SCHEMA_VERSION = 11;
+/**
+ * v12: Edge.test is also set for references written anywhere in a test file
+ * (not only Rust test regions), and a method-style call no longer resolves
+ * "confirmed" onto a free function the calling file does not import. Both
+ * change stored edges, so existing indexes are rebuilt.
+ */
+export const SCHEMA_VERSION = 12;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(

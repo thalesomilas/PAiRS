@@ -124,8 +124,41 @@ describe('resolveOneRef ladder', () => {
   // regressing by the real-corpus fuzzy-rate ratchet in precision.test.ts
   // rather than a name blocklist.
   it('resolves a bare method call when its one candidate is unique workspace-wide', async () => {
-    await store.applyExtraction(extraction('m.rs', [sym('helper', 'helper', 'function')]));
-    expect(await confidenceOf('m.rs', { ...call('helper', null), methodCall: true })).toBe('resolved');
+    await store.applyExtraction(extraction('tool.rs', [sym('Tool', 'Tool', 'struct'), { ...sym('polish', 'Tool::polish'), parentIndex: 1 }]));
+    expect(await confidenceOf('m.rs', { ...call('polish', null), methodCall: true })).toBe('resolved');
+  });
+
+  // Uniqueness is not enough when the one candidate is a free function:
+  // `workspaces.find(...)` on an Array once resolved "confirmed" onto an
+  // unrelated test helper `function find` elsewhere in the workspace.
+  it('caps a method call at fuzzy when its unique candidate is a free function the file does not import', async () => {
+    await store.applyExtraction(extraction('lib/finder.rs', [sym('seekAll', 'seekAll', 'function')]));
+    expect(await confidenceOf('m2.rs', { ...call('seekAll', null), methodCall: true })).toBe('fuzzy');
+  });
+
+  // Edge.test = "the reference site is test code": a Rust test region OR any
+  // test file — inline-resolved and parked-then-resolved refs alike.
+  it('flags edges written in a test file as test edges', async () => {
+    await store.applyExtraction(extraction('src/feature.test.ts', [], [call('helper', null), { ...call('polish', null), methodCall: true, line: 2 }]));
+    await store.applyExtraction(extraction('src/feature.ts', [], [call('helper', null)]));
+    await store.resolvePending();
+    const rows = await store.query(
+      `SELECT a.qualified AS file, e.test AS test FROM Edge e JOIN Symbol a ON a.id = e.src
+       WHERE e.kind = 'CALLS' AND a.qualified IN ('src/feature.test.ts', 'src/feature.ts') ORDER BY 1, e.line`
+    );
+    expect(rows.map((r) => `${String(r.file)}:${Number(r.test)}`)).toEqual(['src/feature.test.ts:1', 'src/feature.test.ts:1', 'src/feature.ts:0']);
+  });
+
+  // …but a namespace call (`import * as u from './u'; u.nsOnly()`) is real.
+  it('resolves a method-style call to a free function in a file the caller imports', async () => {
+    await store.applyExtraction(extraction('ns/u.ts', [sym('nsOnly', 'nsOnly', 'function')]));
+    const ns = { specifier: './u', boundNames: ['u'], isGlob: true, line: 1 };
+    await store.applyExtraction(extraction('ns/main.ts', [], [{ ...call('nsOnly', null), methodCall: true }], [ns]));
+    await store.resolvePending();
+    const rows = await store.query(
+      `SELECT e.confidence AS conf FROM Edge e JOIN Symbol a ON a.id = e.src WHERE e.kind = 'CALLS' AND a.qualified = 'ns/main.ts'`
+    );
+    expect(rows.map((r) => String(r.conf))).toEqual(['resolved']);
   });
 
   // Still capped when more than one workspace symbol shares the bare name —

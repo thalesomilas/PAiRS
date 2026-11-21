@@ -91,7 +91,7 @@ describe('schema versioning', () => {
     try {
       const v = (await store.query(`SELECT value FROM Meta WHERE key='schema_version'`))[0]!.value;
       expect(Number(v)).toBe(SCHEMA_VERSION);
-      expect(SCHEMA_VERSION).toBe(11);
+      expect(SCHEMA_VERSION).toBe(12);
       const edgeSql = String((await store.query(`SELECT sql FROM sqlite_master WHERE name='Edge'`))[0]!.sql);
       expect(edgeSql).toMatch(/WITHOUT ROWID/i);
       const idx = (await store.query(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='Edge'`)).map((r) => String(r.name));

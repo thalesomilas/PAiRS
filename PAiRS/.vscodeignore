@@ -6,6 +6,7 @@
 !CHANGELOG.md
 !LICENSE
 !assets/icon.png
+!assets/relations.svg
 !dist/extension.js
 !dist/cli.js
 !dist/grammars/*.wasm

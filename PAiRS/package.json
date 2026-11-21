@@ -77,8 +77,33 @@
       {
         "command": "pairs.moduleMap",
         "title": "PAiRS: Show Module Map"
+      },
+      {
+        "command": "pairs.showRelations",
+        "title": "PAiRS: Show Relations Window"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "pairs-panel",
+          "title": "PAiRS",
+          "icon": "assets/relations.svg"
+        }
+      ]
+    },
+    "views": {
+      "pairs-panel": [
+        {
+          "type": "webview",
+          "id": "pairs.relations",
+          "name": "Relations",
+          "contextualTitle": "PAiRS Relations",
+          "icon": "assets/relations.svg",
+          "when": "config.pairs.relations.enabled"
+        }
+      ]
+    },
     "configuration": {
       "title": "PAiRS",
       "properties": {
@@ -119,6 +144,42 @@
           ],
           "default": "user",
           "description": "Where the PAiRS Claude Code skill is installed. The file is only rewritten when its content changes."
+        },
+        "pairs.hover.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Add a PAiRS section to the editor hover: callers and callees for functions, supertypes, subtypes and members for types, the type plus readers and writers for variables and fields. It is shown alongside the language's own hover and does not replace it."
+        },
+        "pairs.hover.maxItems": {
+          "type": "integer",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 20,
+          "description": "How many related symbols each hover row lists before collapsing the rest into a \"+N more\" peek link."
+        },
+        "pairs.hover.includeFuzzy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also list name-only (fuzzy) matches in the hover, marked with \"?\". Off by default because they may point at the wrong symbol."
+        },
+        "pairs.relations.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the PAiRS Relations window in the panel: a diagram of the symbol under the cursor, with callers ◀ function ▶ callees, subtypes and users ◀ type ▶ supertypes, readers and writers ◀ variable ▶ type. It follows the cursor as you click around. While the window is visible, it replaces the PAiRS hover section. The \"PAiRS: Show Relations Window\" command turns this on."
+        },
+        "pairs.relations.depth": {
+          "type": "integer",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 6,
+          "description": "How many levels the Relations window draws on each side at first. The window's depth buttons change this for the session, and any node can be expanded further."
+        },
+        "pairs.relations.maxPerNode": {
+          "type": "integer",
+          "default": 12,
+          "minimum": 3,
+          "maximum": 50,
+          "description": "How many related symbols the Relations window draws per node before collapsing the rest into \"+N more\"."
         }
       }
     },

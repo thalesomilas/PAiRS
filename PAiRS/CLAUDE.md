@@ -214,7 +214,7 @@ npm run install:vscode # Install locally to VS Code (full pipeline: build → te
 
 ### CLI Auto-Installation
 
-On every extension activation `src/adapters/vscode/cliLink.ts` writes a `pairs` launcher into `~/.local/bin` (`%LOCALAPPDATA%Pairsin` on Windows) that runs the bundled `dist/cli.js`. This covers Marketplace, .vsix and dev installs alike. There are no npm lifecycle hooks (a root `install`/`postinstall` script would also run on CI's `npm ci`); for a dev checkout use `npm run link-cli` / `npm run unlink-cli`.
+On every extension activation `src/adapters/vscode/cliLink.ts` writes a `pairs` launcher into `~/.local/bin` (`%LOCALAPPDATA%\Pairs\bin` on Windows) that runs the bundled `dist/cli.js`. This covers Marketplace, .vsix and dev installs alike. There are no npm lifecycle hooks (a root `install`/`postinstall` script would also run on CI's `npm ci`); for a dev checkout use `npm run link-cli` / `npm run unlink-cli`.
 
 ---
 

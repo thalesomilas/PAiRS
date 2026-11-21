@@ -559,6 +559,12 @@ export class SqliteCodeStore implements CodeStore {
       });
     }
 
+    // Edge.test means "the reference site is test code": a Rust test region
+    // (RawRef.inTest) or anywhere in a test file (isTestPath) — the extractor
+    // only knows the former, so the file rule is applied here, once.
+    const fileIsTest = isTestPath(extraction.path);
+    const testFlag = (inTest: boolean | undefined): number => (inTest === true || fileIsTest ? 1 : 0);
+
     // Pass 2, phase A: resolve what we can now; park the rest.
     const useSpecifiers = extraction.uses.map((u) => u.specifier);
     // Names this file imports from OUTSIDE the workspace (`vitest`, `zod`,
@@ -602,7 +608,7 @@ export class SqliteCodeStore implements CodeStore {
         continue;
       }
       for (const toId of resolved.ids) {
-        insEdge.run(fromId, toId, ref.kind, ref.line, resolved.confidence, ref.inTest === true ? 1 : 0);
+        insEdge.run(fromId, toId, ref.kind, ref.line, resolved.confidence, testFlag(ref.inTest));
       }
     }
 
@@ -615,7 +621,7 @@ export class SqliteCodeStore implements CodeStore {
         if (viaPath !== null) {
           if (viaPath !== moduleId && !seenDep.has(viaPath)) {
             seenDep.add(viaPath);
-            insEdge.run(moduleId, viaPath, 'DEPENDS_ON', u.line, 'resolved', u.inTest === true ? 1 : 0);
+            insEdge.run(moduleId, viaPath, 'DEPENDS_ON', u.line, 'resolved', testFlag(u.inTest));
           }
           continue;
         }
@@ -632,7 +638,7 @@ export class SqliteCodeStore implements CodeStore {
         for (const toId of resolved.ids) {
           if (toId === moduleId || seenDep.has(toId)) continue;
           seenDep.add(toId);
-          insEdge.run(moduleId, toId, 'DEPENDS_ON', u.line, resolved.confidence, u.inTest === true ? 1 : 0);
+          insEdge.run(moduleId, toId, 'DEPENDS_ON', u.line, resolved.confidence, testFlag(u.inTest));
         }
       }
     }
@@ -653,7 +659,7 @@ export class SqliteCodeStore implements CodeStore {
           ref.methodCall === true ? 1 : 0,
           ref.selfReceiver === true ? 1 : 0,
           ref.receiverType ?? null,
-          ref.inTest === true ? 1 : 0
+          testFlag(ref.inTest)
         );
       }
     }
@@ -712,6 +718,37 @@ export class SqliteCodeStore implements CodeStore {
   }
 
   /**
+   * Can a method-style call (`x.name()`) written in `fromPath` really land on
+   * symbol `id`? Yes for a member of a type (class/struct/impl/trait/…). For
+   * a top-level symbol only when `fromPath` imports `id`'s file (a namespace
+   * object such as `import * as u` / Python `import u`): either a resolved
+   * import edge from the caller's module into that file, or a still-parked
+   * path import that points at it (imports may resolve later in the pass).
+   */
+  private methodTargetPlausible(id: number, fromPath: string, idx: SymbolIndex): boolean {
+    const row = this.one(`SELECT s.kind AS kind, p.kind AS parentKind FROM Symbol s LEFT JOIN Symbol p ON p.id = s.parentId WHERE s.id = ?`, id);
+    if (row === undefined) return false;
+    if (row.kind === 'method' || row.kind === 'field') return true;
+    if (row.parentKind != null && row.parentKind !== 'module') return true;
+    const targetPath = idx.pathById.get(id);
+    const callerModule = idx.moduleIdByPath.get(fromPath);
+    if (targetPath === undefined || callerModule === undefined || targetPath === fromPath) return false;
+    const imported = this.stmt(
+      `SELECT 1 AS ok FROM Edge e JOIN Symbol t ON t.id = e.dst
+       WHERE e.src = ? AND e.kind IN ('DEPENDS_ON', 'IMPORTS') AND t.file = ? LIMIT 1`
+    ).get(callerModule, targetPath);
+    if (imported) return true;
+    const parked = this.all(
+      `SELECT qualifiedName FROM PendingRef WHERE fromSymbolId = ? AND kind = 'DEPENDS_ON' AND qualifiedName <> ''`,
+      callerModule
+    );
+    return parked.some((r) => {
+      const via = this.resolveImportPath(fromPath, String(r.qualifiedName));
+      return via !== null && via === idx.moduleIdByPath.get(targetPath);
+    });
+  }
+
+  /**
    * The resolution ladder: qualified-as-written → qualified suffix → module
    * path → bare name, with a confidence gate over every outcome. Ported
    * verbatim from the Kuzu store — it reads only the in-memory mirror, so it
@@ -762,6 +799,12 @@ export class SqliteCodeStore implements CodeStore {
       if (methodCall) {
         const uniqueWorkspaceWide = fullPass && out.ids.length === 1 && (idx.byName.get(name)?.length ?? 0) === 1;
         if (!uniqueWorkspaceWide) return { ids: out.ids, confidence: 'fuzzy' };
+        // Uniqueness only proves "no other workspace symbol has this name";
+        // `xs.find()` on an Array is still a builtin. A member is a plausible
+        // target; a free function is reachable as `x.f()` only through a
+        // namespace/module object, so it must come from a file the caller
+        // imports.
+        if (fromPath !== null && !this.methodTargetPlausible(out.ids[0]!, fromPath, idx)) return { ids: out.ids, confidence: 'fuzzy' };
       }
       if (fromPath) {
         const crateOf = (p: string): string => {

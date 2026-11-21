@@ -46,6 +46,13 @@ Quick guide to all configuration files in PAiRS.
 ### Extension / CLI Settings
 - **`pairs.disabledTools`**: tool names not registered as Language Model Tools.
 - **`pairs.skillLocation`** (`user` default | `workspace` | `off`): where the Claude Code skill is written. `user` = `~/.claude/skills/pairs/SKILL.md` (one copy for every project/worktree); `workspace` = `<folder>/.claude/skills/pairs/SKILL.md`. Only rewritten when content differs.
+- **`pairs.hover.enabled`** (default `true`), **`pairs.hover.maxItems`** (5, range 1–20) and **`pairs.hover.includeFuzzy`** (false) control the hover insight section. The provider lives in `src/adapters/vscode/hover.ts` and the logic in `src/core/analyze/symbolInsight.ts`. Turning `enabled` on or off registers or unregisters the provider immediately.
+- **`pairs.relations.enabled`** (default `false`), **`pairs.relations.depth`** (2, range 1–6) and **`pairs.relations.maxPerNode`** (12) control the Relations window, a webview view in the `pairs-panel` panel container. The view only appears when it's enabled. The pieces live in three files:
+  - the adapter in `src/adapters/vscode/relationsView.ts`;
+  - the graph in `src/core/analyze/relationGraph.ts`;
+  - the page in `src/core/analyze/relationGraphHtml.ts`, which uses a nonce CSP and no remote resources.
+
+  While the view is visible, the hover provider returns nothing.
 - **CLI**: global flags `--root <dir>` (or `PAIRS_ROOT`) and `--no-refresh`. Without them the root is the nearest ancestor of cwd holding `.pairs/index.db` or `.git`.
 - **State dir**: `.pairs/` self-ignores via `.pairs/.gitignore` (`*`); PAiRS never edits the project's `.gitignore`. It also holds `index.lock` (cross-process full-index lock), `watcher.json` (heartbeat, refreshed every 30 s by the extension / `pairs watch`) and `last-refresh` (CLI auto-refresh throttle, 30 s).
 

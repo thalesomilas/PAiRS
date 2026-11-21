@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Index precision (schema v12: existing indexes rebuild once on open)
+
+- **Method calls no longer resolve "confirmed" onto an unrelated free function.** A call like `x.name()` used to count as resolved whenever exactly one workspace symbol was called `name`. So `workspaces.find(...)` on an Array became a confirmed call to a test helper `function find` in another file. Now a free-function target must live in a file the caller imports (a namespace call such as `import * as u` with `u.f()`). Otherwise the edge stays fuzzy. Calls to members (methods, fields, or anything nested in a type) are unchanged.
+- **References from test files are flagged as test edges.** `Edge.test` used to be set only inside Rust test regions (`#[cfg(test)]`, `#[test]`), even though tools document it as "from test files". Now it's also set for every reference written in a test file (`*.test.ts`, `*_test.go`, `tests/`, …). `includeTests:false` on `impact`, `who_calls` and `diff_impact` now really hides test callers, and `module_map` no longer counts test-file imports as architecture dependencies.
+
+### Relations window
+
+- **New: a call diagram in the panel, like Source Insight's Relation Window.** It's off by default; turn it on with **PAiRS: Show Relations Window** or `pairs.relations.enabled`.
+  - It draws the symbol under the cursor with its dependents on the left and its dependencies on the right: callers and callees, subtypes and users against supertypes, readers and writers against the type.
+  - It follows the cursor, but not while you type, and can be pinned.
+- Click a box to jump to the call site or declaration. Double-click to center on it, and **+N** to expand a level. There are back and forward buttons, a depth control, a fuzzy toggle, zoom and pan.
+- It's colored by symbol kind and by relation. Recursion is marked, and test-only users are dimmed and ranked last.
+- While the window is visible, it replaces the PAiRS hover section.
+- It's cheap. Nothing runs while it's hidden, cursor moves are debounced, and a diagram takes one batched query per level and side, with per-node and total caps. On this repository a diagram took 25–70 ms. An index change only marks the diagram stale, so it never redraws under you.
+- New settings: `pairs.relations.enabled`, `pairs.relations.depth` and `pairs.relations.maxPerNode`.
+
+### Hover insight
+
+- **New: a PAiRS section in the editor hover.** What it shows depends on the symbol you're hovering:
+  - Functions and methods: callers (each link opens the call site) and callees.
+  - Types: what the type extends or implements, its subtypes, what uses it, and its members.
+  - Variables and fields: the declared type, plus readers and writers.
+- It has its own look, so it's clearly from PAiRS:
+  - Solid colored chips with white text mark the PAiRS block, the symbol's kind and each row (Callers, Calls, Subtypes, and so on). Those fixed colors are equally readable on light, dark and high-contrast themes.
+  - Symbol names come with their Outline-view icon and the theme's own symbol color.
+- Click a name to jump to it, or "+N more…" to open the full list in a peek view. Files you opened recently are listed first; that list lives in memory only and is never saved.
+- It adds to VS Code's built-in hover and doesn't replace it, so no keybindings or commands change.
+- It's cheap: it reads only direct edges from the existing index (about 1–2 ms per hover once warm) and caches the last result.
+- New settings `pairs.hover.enabled` (default on, applied immediately), `pairs.hover.maxItems` and `pairs.hover.includeFuzzy`.
+
 ## 0.28.0
 
 ### Marketplace readiness, footprint

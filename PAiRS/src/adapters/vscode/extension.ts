@@ -45,6 +45,8 @@ import { gitWorktreeInfo } from '../../platform/workspaceRoot';
 import { codeToolSchemas } from '../../core/tools/tools';
 import type { CodeToolInput, CodeToolName } from '../../core/tools/tools';
 import { ensureCliLinked } from './cliLink';
+import { registerInsightHover } from './hover';
+import { registerRelationsView } from './relationsView';
 import { writeSkillFiles, type SkillLocation } from './skills';
 
 interface Workspace {
@@ -99,6 +101,8 @@ let statusBar: vscode.StatusBarItem | undefined;
 // still refresh the combined status bar without threading the full array
 // through every call site — mirrors the existing statusBar module-level.
 let allWorkspaces: Workspace[] = [];
+/** Drops the insight hover cache and marks the Relations diagram stale; set once both are registered. */
+let invalidateInsight: () => void = () => {};
 
 /**
  * A fresh linked git worktree has no index. Seed it from the main worktree's
@@ -223,6 +227,7 @@ async function runLockedFullIndex(ws: Workspace, title: string, wait: boolean, r
       }
       await recomputeStats(ws);
     });
+    invalidateInsight();
     releaseMemory(ws);
   });
   await refreshStatus(allWorkspaces);
@@ -450,6 +455,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // commands down with it (0.4.0 shipped exactly that failure mode).
   context.subscriptions.push(...registerLmTools(workspaces));
 
+  // Kind-aware insight section in the editor hover (`pairs.hover.enabled`).
+  // Source Insight-style Relations window (`pairs.relations.enabled`, off by
+  // default). While it is visible the hover section steps aside.
+  const relations = registerRelationsView(context, workspaces);
+  const invalidateHover = registerInsightHover(context, workspaces, relations.visible);
+  invalidateInsight = () => {
+    invalidateHover();
+    relations.invalidate();
+  };
+
   // One watcher + queue per folder — each routes into its own folder's
   // indexer, never a queue shared across folders.
   for (const ws of workspaces) {
@@ -470,6 +485,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       removeFile: (p) => whileBusy(ws, () => ws.indexer.removeFile(p)),
       onFlushed: async () => {
         await ws.store.checkpoint();
+        invalidateInsight();
         await recomputeStats(ws);
         await refreshStatus(allWorkspaces);
         clearIdle();
