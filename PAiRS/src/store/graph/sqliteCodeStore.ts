@@ -1428,9 +1428,9 @@ export class SqliteCodeStore implements CodeStore {
     // Chunked like getMany: the id list plus the kind list must stay under the
     // host-parameter cap, and a big `impact` frontier easily exceeds it.
     const chunkSize = Math.max(1, ID_CHUNK - kindList.length);
-    const unique = [...new Set(ids)];
-    for (let i = 0; i < unique.length; i += chunkSize) {
-      const chunk = unique.slice(i, i + chunkSize);
+    const distinct = [...new Set(ids)];
+    for (let i = 0; i < distinct.length; i += chunkSize) {
+      const chunk = distinct.slice(i, i + chunkSize);
       const rows = this.all(
         `SELECT e.src AS fromId, e.dst AS toId, e.kind AS kind, e.line AS line,
                 e.confidence AS confidence, e.test AS test
