@@ -46,6 +46,7 @@ import { codeToolSchemas } from '../../core/tools/tools';
 import type { CodeToolInput, CodeToolName } from '../../core/tools/tools';
 import { ensureCliLinked } from './cliLink';
 import { registerInsightHover } from './hover';
+import { registerLocationsView } from './locationsView';
 import { registerRelationsView } from './relationsView';
 import { writeSkillFiles, type SkillLocation } from './skills';
 
@@ -458,6 +459,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Kind-aware insight section in the editor hover (`pairs.hover.enabled`).
   // Source Insight-style Relations window (`pairs.relations.enabled`, off by
   // default). While it is visible the hover section steps aside.
+  registerLocationsView(context);
   const relations = registerRelationsView(context, workspaces);
   const invalidateHover = registerInsightHover(context, workspaces, relations.visible);
   invalidateInsight = () => {

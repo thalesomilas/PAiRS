@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.28.1
+
+### Locations panel
+
+- **Hover "+N more" / "all" links open a persistent Locations list** in the PAiRS panel, replacing VS Code's peek view. The peek view closed when you clicked a location and had no way back. Clicking an entry now opens the file in a preview tab and keeps the list.
 
 ### Index precision (schema v12: existing indexes rebuild once on open)
 

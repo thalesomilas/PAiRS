@@ -1,7 +1,7 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
   "publisher": "mkyr",
   "license": "MIT",
@@ -101,6 +101,12 @@
           "contextualTitle": "PAiRS Relations",
           "icon": "assets/relations.svg",
           "when": "config.pairs.relations.enabled"
+        },
+        {
+          "id": "pairs.locations",
+          "name": "Locations",
+          "contextualTitle": "PAiRS Locations",
+          "icon": "assets/relations.svg"
         }
       ]
     },
