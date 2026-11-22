@@ -2,10 +2,6 @@
 
 ## 0.28.1
 
-### Locations panel
-
-- **Hover "+N more" / "all" links open a persistent Locations list** in the PAiRS panel, replacing VS Code's peek view. The peek view closed when you clicked a location and had no way back. Clicking an entry now opens the file in a preview tab and keeps the list.
-
 ### Index precision (schema v12: existing indexes rebuild once on open)
 
 - **Method calls no longer resolve "confirmed" onto an unrelated free function.** A call like `x.name()` used to count as resolved whenever exactly one workspace symbol was called `name`. So `workspaces.find(...)` on an Array became a confirmed call to a test helper `function find` in another file. Now a free-function target must live in a file the caller imports (a namespace call such as `import * as u` with `u.f()`). Otherwise the edge stays fuzzy. Calls to members (methods, fields, or anything nested in a type) are unchanged.
@@ -35,6 +31,22 @@
 - It adds to VS Code's built-in hover and doesn't replace it, so no keybindings or commands change.
 - It's cheap: it reads only direct edges from the existing index (about 1–2 ms per hover once warm) and caches the last result.
 - New settings `pairs.hover.enabled` (default on, applied immediately), `pairs.hover.maxItems` and `pairs.hover.includeFuzzy`.
+
+### Robustness and polish
+
+- A failing post-flush refresh (e.g. a busy database) no longer stops later incremental indexing.
+- A folder whose index can't be opened no longer aborts activation for the other folders; you get one warning naming it.
+- New "PAiRS" output channel logs index failures, lock skips and watcher errors. A file that fails to index (e.g. "database is locked" while a CLI indexes) is retried up to twice, silently.
+- Clicking the status bar now opens a menu of PAiRS actions (new command "PAiRS: Show Menu") instead of re-indexing at once.
+- The Module Map reuses one panel per folder, and ignores reveal requests outside the workspace.
+- Changing workspace folders offers a "Reload Window" button; PAiRS commands are hidden from the Command Palette when no folder is open.
+- Relations window: the busy spinner can no longer get stuck after a cursor move that resolves to nothing, and a late expand reply can no longer graft the previous symbol's nodes into a newly centered diagram.
+- Relations window: "PAiRS: Show Relations" enables the setting at the level where it is overridden (workspace or folder) instead of always writing the user setting; changing `pairs.relations.depth` or `maxPerNode` applies immediately.
+- Relations window: file links from the diagram are confined to the workspace, a deleted file shows a brief status-bar note instead of an error, and the first caret move after typing while the window was hidden is no longer ignored.
+- Module Map: module names in cycle tooltips are HTML-escaped, and the page now has a nonce-based Content-Security-Policy like the Relations window.
+- Hover: a query that finishes after the index changed no longer caches stale results; a link to a deleted file shows a short warning instead of an error.
+- The `pairs` CLI launcher is rewritten only when its content changed, and each launcher file is handled on its own.
+- Relations window: toolbar buttons have accessible labels and pressed states, status messages are announced politely, and keyboard focus uses the theme's focus border.
 
 ## 0.28.0
 

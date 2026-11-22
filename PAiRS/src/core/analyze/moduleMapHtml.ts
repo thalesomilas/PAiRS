@@ -16,10 +16,16 @@
  * asks the extension to reveal a module, it never mutates the index.
  */
 
+import { randomBytes } from 'node:crypto';
 import type { ModuleMap, ModuleMetric } from './moduleMap';
 
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /** Keep the tail: module keys share long prefixes ("src/core/…"), the tail is what distinguishes them. */
@@ -261,7 +267,7 @@ function renderStats(map: ModuleMap): string {
     `<span class="chip" title="Adjusted Rand Index between the detected subsystems and the folder layout. 100% = the folders are the architecture.">layout agreement ${layoutPct}%</span>` +
     `<span class="chip${cycles ? ' cyc' : ''}" title="Strongly-connected groups of modules — no layering can be valid while these exist.">${cycles} cycle(s)${cycles ? ` over ${cycleModules} modules` : ''}</span>` +
     (cycles
-      ? `<span class="chip cyc" title="${map.cycleCuts.map((e) => `${e.from} → ${e.to} (×${e.weight})`).join(', ')}">${map.cycleCuts.length} edge(s) to cut</span>`
+      ? `<span class="chip cyc" title="${esc(map.cycleCuts.map((e) => `${e.from} → ${e.to} (×${e.weight})`).join(', '))}">${map.cycleCuts.length} edge(s) to cut</span>`
       : '')
   );
 }
@@ -482,12 +488,17 @@ const SCRIPT = String.raw`
 })();
 `;
 
-export function moduleMapHtml(map: ModuleMap): string {
+/**
+ * `nonce` ties the single inline script to the page's CSP (script-src 'nonce-…');
+ * omitted → a fresh random one per render.
+ */
+export function moduleMapHtml(map: ModuleMap, nonce?: string): string {
   const l = layout(map);
   const maxWeight = Math.max(1, ...map.edges.map((e) => e.weight));
+  const n = nonce ?? randomBytes(16).toString('base64');
 
   return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>${STYLE}</style></head><body>
+<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}';"><style>${STYLE}</style></head><body>
   <h2>Module map — ${map.modules.length} modules, ${map.clusters.length} subsystem(s)</h2>
   <div class="stats">${renderStats(map)}</div>
   <div class="controls">
@@ -521,6 +532,6 @@ ${renderEdges(map, l)}
 ${renderNodes(l)}
     </g>
   </svg>
-<script>${SCRIPT}</script>
+<script nonce="${n}">${SCRIPT}</script>
 </body></html>`;
 }

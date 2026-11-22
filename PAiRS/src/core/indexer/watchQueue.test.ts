@@ -80,6 +80,35 @@ describe('WatchQueue', () => {
   });
 });
 
+describe('WatchQueue flush errors', () => {
+  it('a throwing onFlushed is reported and does not stop the next flush', async () => {
+    const flushErrs: string[] = [];
+    const indexed: string[] = [];
+    let first = true;
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+        onFlushed: () => {
+          if (first) {
+            first = false;
+            throw new Error('SQLITE_BUSY');
+          }
+        },
+        onFlushError: (e) => void flushErrs.push(e.message),
+      },
+      10
+    );
+    q.changed('a.rs');
+    await q.settle();
+    q.changed('b.rs');
+    await q.settle();
+    expect(flushErrs).toEqual(['SQLITE_BUSY']);
+    expect(indexed).toEqual(['a.rs', 'b.rs']);
+    q.dispose();
+  });
+});
+
 // -- V8: incremental ≡ full ------------------------------------------------------
 
 /** Canonical graph fingerprint: sorted symbols + sorted edges by stable keys. */

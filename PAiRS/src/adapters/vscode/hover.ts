@@ -19,7 +19,6 @@ import { langForPath } from '../../core/indexer/parserRegistry';
 import { resolveSymbolAt, symbolInsight, type InsightRef, type SymbolInsight } from '../../core/analyze/symbolInsight';
 import type { CodeStore } from '../../store/graph/codeStore';
 import type { SymbolKind } from '../../core/indexer/types';
-import { SHOW_LOCATIONS_CMD, type LocationItem } from './locationsView';
 
 export interface HoverWorkspace {
   root: string;
@@ -28,8 +27,10 @@ export interface HoverWorkspace {
 }
 
 const OPEN_CMD = 'pairs.openLocation';
-const SHOW_CMD = SHOW_LOCATIONS_CMD; // lists in the PAiRS Locations panel
+const PEEK_CMD = 'pairs.peekLocations';
 const RECENT_MAX = 20;
+
+type Loc = [file: string, line: number];
 
 function toPosix(p: string): string {
   return p.split(path.sep).join('/');
@@ -105,11 +106,11 @@ function cmdLink(html: string, cmd: string, args: unknown[], tooltip?: string): 
   return `[${html}](${uri}${tooltip ? ` "${tooltip.replace(/["\\]/g, "'")}"` : ''})`;
 }
 
-function render(ins: SymbolInsight, ws: HoverWorkspace, maxItems: number): vscode.MarkdownString {
+function render(ins: SymbolInsight, ws: HoverWorkspace, at: { uri: string; line: number; character: number }, maxItems: number): vscode.MarkdownString {
   const s = ins.symbol;
   const md = new vscode.MarkdownString(undefined, true);
   // Only our own two commands may run from this hover's links.
-  md.isTrusted = { enabledCommands: [OPEN_CMD, SHOW_CMD] };
+  md.isTrusted = { enabledCommands: [OPEN_CMD, PEEK_CMD] };
   md.supportThemeIcons = true;
   md.supportHtml = true;
 
@@ -137,17 +138,11 @@ function render(ins: SymbolInsight, ws: HoverWorkspace, maxItems: number): vscod
       return cmdLink(text, OPEN_CMD, [ws.name, r.file, r.line], `${r.file}:${r.line}${r.fuzzy ? ' (fuzzy: name-only match)' : ''}`);
     };
     const count = sec.refs.length === sec.sites ? `${sec.refs.length}` : `${sec.refs.length}·${sec.sites}`;
+    const locs: Loc[] = sec.refs.map((r) => [r.file, r.line]);
     const hidden = sec.refs.length - shown.length;
-    const all: LocationItem[] = sec.refs.map((r) => ({
-      file: toPosix(r.file),
-      abs: path.join(ws.root, r.file),
-      line: r.line,
-      name: r.symbol.qualified && r.symbol.qualified.length <= 48 ? r.symbol.qualified : r.symbol.name,
-      fuzzy: r.fuzzy,
-    }));
     const more =
       sec.refs.length > 1
-        ? ` ${cmdLink(tint(hidden > 0 ? `$(chevron-right)&nbsp;+${hidden} more` : '$(list-tree)&nbsp;all', MUTED), SHOW_CMD, [`${sec.title} · ${s.name}`, all], 'Show all in the PAiRS Locations panel')}`
+        ? ` ${cmdLink(tint(hidden > 0 ? `$(chevron-right)&nbsp;+${hidden} more` : '$(eye)&nbsp;peek', MUTED), PEEK_CMD, [ws.name, at, locs], 'Show all in a peek view')}`
         : '';
     const sep = ` ${tint('·', MUTED)} `;
     md.appendMarkdown(`${badge(`${sec.title}&nbsp;${count}`, style.bg, style.icon)} ${shown.map(item).join(sep)}${more}  \n`);
@@ -182,20 +177,47 @@ export function registerInsightHover(
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(touch));
 
   const toUri = (ws: HoverWorkspace, file: string): vscode.Uri => vscode.Uri.file(path.join(ws.root, file));
+  const toLocation = (ws: HoverWorkspace, [file, line]: Loc): vscode.Location =>
+    new vscode.Location(toUri(ws, file), new vscode.Position(Math.max(0, line - 1), 0));
+
   context.subscriptions.push(
     vscode.commands.registerCommand(OPEN_CMD, async (wsName: string, file: string, line: number) => {
       const ws = byName.get(wsName);
-      if (!ws) return;
+      if (!ws || typeof file !== 'string') return;
+      const abs = path.resolve(ws.root, file);
+      const rel = path.relative(ws.root, abs);
+      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return;
       const pos = new vscode.Position(Math.max(0, line - 1), 0);
-      await vscode.window.showTextDocument(toUri(ws, file), { selection: new vscode.Range(pos, pos) });
-    })
+      try {
+        await vscode.window.showTextDocument(vscode.Uri.file(abs), { selection: new vscode.Range(pos, pos) });
+      } catch {
+        void vscode.window.showWarningMessage(`PAiRS: cannot open ${file}`);
+      }
+    }),
+    vscode.commands.registerCommand(
+      PEEK_CMD,
+      async (wsName: string, at: { uri: string; line: number; character: number }, locs: Loc[]) => {
+        const ws = byName.get(wsName);
+        if (!ws || !Array.isArray(locs)) return;
+        await vscode.commands.executeCommand(
+          'editor.action.peekLocations',
+          vscode.Uri.parse(at.uri),
+          new vscode.Position(at.line, at.character),
+          locs.map((l) => toLocation(ws, l)),
+          'peek'
+        );
+      }
+    )
   );
 
   // One-entry cache: the mouse resting on (or re-entering) the same word.
   let last: { key: string; hover: vscode.Hover | null } | undefined;
+  // Bumped whenever cached results go stale; a query that started before a bump must not re-populate `last`.
+  let gen = 0;
 
   const provider: vscode.HoverProvider = {
     async provideHover(doc, position, token) {
+      const g = gen;
       if (doc.uri.scheme !== 'file' || !langForPath(doc.uri.fsPath) || suppressed()) return null;
       const ws = wsFor(doc.uri);
       if (!ws) return null;
@@ -220,9 +242,10 @@ export function registerInsightHover(
           const recentFiles = recent.map((p) => toPosix(path.relative(ws.root, p)));
           const ins = await symbolInsight(ws.store, hit.symbol, { includeFuzzy, recentFiles }, hit.alternatives);
           if (token.isCancellationRequested) return null;
-          hover = new vscode.Hover(render(ins, ws, maxItems), range);
+          const at = { uri: doc.uri.toString(), line: position.line, character: position.character };
+          hover = new vscode.Hover(render(ins, ws, at, maxItems), range);
         }
-        last = { key, hover };
+        if (g === gen) last = { key, hover };
         return hover;
       } catch {
         // Store closed / mid-rebuild: a hover must never surface an error.
@@ -246,6 +269,7 @@ export function registerInsightHover(
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('pairs.hover')) {
+        gen++;
         last = undefined;
         apply();
       }
@@ -253,6 +277,7 @@ export function registerInsightHover(
     { dispose: () => registration?.dispose() }
   );
   return () => {
+    gen++;
     last = undefined;
   };
 }

@@ -44,7 +44,7 @@ button.tb { font: inherit; color: var(--fg); background: transparent; border: 1p
 button.tb:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); }
 button.tb:disabled { opacity: .35; cursor: default; }
 button.tb.on { color: #fff; background: linear-gradient(135deg, var(--brand), var(--brand2)); }
-button.tb:focus-visible, .node:focus-visible, .pill:focus-visible, .choice:focus-visible { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); outline-offset: 1px; }
+button.tb:focus-visible, .node:focus-visible, .pill:focus-visible, .choice:focus-visible, .tog:focus-visible, #wrap:focus-visible { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); outline-offset: 1px; }
 button.tb.stale::after { content: ''; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--brand); box-shadow: 0 0 0 2px var(--bg); animation: blink 1.4s ease-in-out infinite; }
 #depthv { min-width: 14px; text-align: center; font-weight: 700; }
@@ -403,10 +403,10 @@ const SCRIPT = String.raw`
 
   function prefs(m) {
     $('back').disabled = !m.canBack; $('fwd').disabled = !m.canFwd;
-    $('follow').classList.toggle('on', !!m.follow); $('follow').title = m.follow ? 'Following the editor cursor (click to pin the current diagram)' : 'Pinned (click to follow the editor cursor again)';
+    $('follow').classList.toggle('on', !!m.follow); $('follow').setAttribute('aria-pressed', m.follow ? 'true' : 'false'); $('follow').title = m.follow ? 'Following the editor cursor (click to pin the current diagram)' : 'Pinned (click to follow the editor cursor again)';
     $('follow').textContent = m.follow ? '◉ Follow' : '◎ Pinned';
     $('depthv').textContent = m.depth; $('dminus').disabled = m.depth <= 1; $('dplus').disabled = m.depth >= 6;
-    $('fuzzy').classList.toggle('on', !!m.fuzzy);
+    $('fuzzy').classList.toggle('on', !!m.fuzzy); $('fuzzy').setAttribute('aria-pressed', m.fuzzy ? 'true' : 'false');
     $('refresh').classList.remove('stale');
   }
 
@@ -421,6 +421,8 @@ const SCRIPT = String.raw`
       G = m.graph; index(); if (!same) { open = {}; sel = null; }
       render(!same);
     } else if (m.type === 'expanded' && G) {
+      // A late reply for a graph that is no longer shown must not be grafted onto this one.
+      if (m.center !== undefined && m.center !== G.center.id) return;
       var parent = byKey[m.key]; if (!parent) return;
       // Replace that subtree (for the center: that side) with the fresh one.
       G.nodes = G.nodes.filter(function (n) {
@@ -460,24 +462,24 @@ export function relationsHtml(nonce: string, cspSource: string): string {
 <div id="bar">
   <span class="brand">✦ PAiRS</span>
   <span class="grp">
-    <button class="tb" id="back" title="Back (Alt+←)" disabled>‹</button>
-    <button class="tb" id="fwd" title="Forward (Alt+→)" disabled>›</button>
-    <button class="tb on" id="follow" title="Following the editor cursor">◉ Follow</button>
+    <button class="tb" id="back" title="Back (Alt+←)" aria-label="Back" disabled>‹</button>
+    <button class="tb" id="fwd" title="Forward (Alt+→)" aria-label="Forward" disabled>›</button>
+    <button class="tb on" id="follow" title="Following the editor cursor" aria-pressed="true">◉ Follow</button>
   </span>
-  <span class="grp"><span class="lbl">depth</span>
-    <button class="tb" id="dminus" title="Fewer levels">−</button><span id="depthv">2</span><button class="tb" id="dplus" title="More levels">+</button>
-  </span>
-  <span class="grp">
-    <button class="tb" id="fuzzy" title="Also show name-only (fuzzy) matches, drawn dashed with ?">≈ fuzzy</button>
-    <button class="tb" id="refresh" title="Refresh">⟳</button>
-    <span id="busy"></span>
+  <span class="grp"><span class="lbl" id="depthlbl">depth</span>
+    <button class="tb" id="dminus" title="Fewer levels" aria-label="Fewer levels">−</button><span id="depthv" role="status" aria-labelledby="depthlbl">2</span><button class="tb" id="dplus" title="More levels" aria-label="More levels">+</button>
   </span>
   <span class="grp">
-    <button class="tb" id="zminus" title="Zoom out (Ctrl+wheel)">−</button><button class="tb" id="zoomv" title="Fit / 100%">100%</button><button class="tb" id="zplus" title="Zoom in (Ctrl+wheel)">+</button>
+    <button class="tb" id="fuzzy" title="Also show name-only (fuzzy) matches, drawn dashed with ?" aria-label="Include fuzzy matches" aria-pressed="false">≈ fuzzy</button>
+    <button class="tb" id="refresh" title="Refresh" aria-label="Refresh diagram">⟳</button>
+    <span id="busy" aria-hidden="true"></span>
+  </span>
+  <span class="grp">
+    <button class="tb" id="zminus" title="Zoom out (Ctrl+wheel)" aria-label="Zoom out">−</button><button class="tb" id="zoomv" title="Fit / 100%" aria-label="Fit to view or 100% zoom">100%</button><button class="tb" id="zplus" title="Zoom in (Ctrl+wheel)" aria-label="Zoom in">+</button>
   </span>
   <span class="legend" id="legend"></span>
 </div>
-<div id="wrap"><div id="sizer"><div id="stage"></div></div><div id="msg"></div></div>
+<div id="wrap"><div id="sizer"><div id="stage"></div></div><div id="msg" aria-live="polite"></div></div>
 <script nonce="${attr(nonce)}">${SCRIPT}</script>
 </body>
 </html>`;

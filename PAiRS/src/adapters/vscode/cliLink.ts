@@ -60,15 +60,31 @@ export async function ensureCliLinked(extensionPath: string): Promise<void> {
     await fs.mkdir(binDir, { recursive: true });
 
     for (const shim of shimsFor(process.platform, process.execPath, cliSource)) {
-      const target = path.join(binDir, shim.file);
-      await replaceLink(target, async () => {
-        await fs.writeFile(target, shim.content, 'utf8');
-        await fs.chmod(target, 0o755);
-      });
+      // Each shim is independent: one failing (e.g. EBUSY on Windows) must not stop the others.
+      try {
+        const target = path.join(binDir, shim.file);
+        // Rewrite only when the content differs, so an unchanged shim is never touched on activation.
+        if ((await readText(target)) === shim.content) continue;
+        await replaceLink(target, async () => {
+          await fs.writeFile(target, shim.content, 'utf8');
+          await fs.chmod(target, 0o755);
+        });
+      } catch {
+        // Best-effort, as above.
+      }
     }
   } catch {
     // Graceful degradation — the extension's Language Model Tools work
     // regardless of whether the standalone `pairs` CLI is on PATH.
+  }
+}
+
+/** File content, or undefined when missing or unreadable (both mean "must write"). */
+async function readText(target: string): Promise<string | undefined> {
+  try {
+    return await fs.readFile(target, 'utf8');
+  } catch {
+    return undefined;
   }
 }
 

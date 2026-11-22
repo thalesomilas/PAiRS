@@ -16,6 +16,8 @@ export interface WatchSink {
   /** Called once per flush after all files settled (drive rule re-check / UI refresh). */
   onFlushed?(changed: string[], removed: string[]): void | Promise<void>;
   onError?(path: string, err: Error): void;
+  /** onFlushed threw (e.g. SQLITE_BUSY in checkpoint); later flushes still run. */
+  onFlushError?(err: Error): void;
 }
 
 export class WatchQueue {
@@ -91,7 +93,19 @@ export class WatchQueue {
           this.sink.onError?.(path, err as Error);
         }
       }
-      if (changed.length || removed.length) await this.sink.onFlushed?.(changed, removed);
+      if (changed.length || removed.length) {
+        try {
+          await this.sink.onFlushed?.(changed, removed);
+        } catch (err) {
+          try {
+            this.sink.onFlushError?.(err as Error);
+          } catch {
+            /* a reporting failure must not break the chain either */
+          }
+        }
+      }
+    }).catch(() => {
+      /* the chain must never reject — later flushes depend on it */
     });
   }
 }

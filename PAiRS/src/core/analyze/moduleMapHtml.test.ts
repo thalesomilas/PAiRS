@@ -61,13 +61,42 @@ describe('moduleMapHtml', () => {
     // The webview fails silently on a script syntax error — the map renders
     // and simply stops responding to every control. Compile it here (Function
     // parses without executing) so a typo can't ship as "the filters broke".
-    const body = /<script>([\s\S]*?)<\/script>/.exec(moduleMapHtml(mapOf(['a', 'b'], [['a', 'b', 1]])))?.[1];
+    const body = /<script nonce="[^"]*">([\s\S]*?)<\/script>/.exec(moduleMapHtml(mapOf(['a', 'b'], [['a', 'b', 1]])))?.[1];
     expect(body).toBeTruthy();
     expect(() => new Function(body!)).not.toThrow();
   });
 
   it('escapes module names', () => {
     expect(moduleMapHtml(mapOf(['a<b'], []))).toContain('a&lt;b');
+  });
+
+  it('escapes quotes and angle brackets in cycle-cut tooltips', () => {
+    const name = 'a"<b';
+    const map = mapOf(
+      [name, 'c'],
+      [
+        [name, 'c', 3],
+        ['c', name, 3],
+      ]
+    );
+    expect(map.cycleCuts.length).toBeGreaterThan(0);
+    const html = moduleMapHtml(map);
+    expect(html).not.toContain(name);
+    expect(html).toContain('a&quot;&lt;b');
+  });
+
+  it('sets a CSP whose nonce matches the script tag', () => {
+    const html = moduleMapHtml(mapOf(['a', 'b'], [['a', 'b', 1]]));
+    const nonce = /script-src 'nonce-([^']+)'/.exec(html)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(html).toContain('http-equiv="Content-Security-Policy"');
+    expect(html).toContain(`<script nonce="${nonce}">`);
+  });
+
+  it('uses a caller-supplied nonce for both CSP and script', () => {
+    const html = moduleMapHtml(mapOf(['a', 'b'], [['a', 'b', 1]]), 'abc123');
+    expect(html).toContain(`script-src 'nonce-abc123'`);
+    expect(html).toContain('<script nonce="abc123">');
   });
 
   it('renders an empty map without crashing', () => {

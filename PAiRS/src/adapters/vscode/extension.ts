@@ -46,7 +46,6 @@ import { codeToolSchemas } from '../../core/tools/tools';
 import type { CodeToolInput, CodeToolName } from '../../core/tools/tools';
 import { ensureCliLinked } from './cliLink';
 import { registerInsightHover } from './hover';
-import { registerLocationsView } from './locationsView';
 import { registerRelationsView } from './relationsView';
 import { writeSkillFiles, type SkillLocation } from './skills';
 
@@ -98,6 +97,10 @@ async function whileBusy<T>(ws: Workspace, op: () => Promise<T>): Promise<T> {
 }
 
 let statusBar: vscode.StatusBarItem | undefined;
+/** The "PAiRS" log channel; created on activation. */
+let log: vscode.LogOutputChannel | undefined;
+/** One module-map panel per workspace folder name. */
+const moduleMapPanels = new Map<string, vscode.WebviewPanel>();
 // Module-level so reindex()/rebuildIndex() (which act on one Workspace) can
 // still refresh the combined status bar without threading the full array
 // through every call site — mirrors the existing statusBar module-level.
@@ -177,7 +180,7 @@ async function refreshStatus(workspaces: Workspace[]): Promise<void> {
       const stats = activeWs.stats;
       const pct = (stats.fuzzyRate * 100).toFixed(0);
       statusBar.text = `$(symbol-structure) pairs[${activeWs.name}] ${stats.symbols} sym · ${pct}% fuzzy`;
-      statusBar.tooltip = `PAiRS code index — ${activeWs.name}\n${stats.files} files · ${stats.symbols} symbols · ${stats.edges} edges\nfuzzyRate ${pct}% · resolvableMisses ${stats.resolvableMisses}`;
+      statusBar.tooltip = `PAiRS code index — ${activeWs.name}\n${stats.files} files · ${stats.symbols} symbols · ${stats.edges} edges\nfuzzyRate ${pct}% · resolvableMisses ${stats.resolvableMisses}\nClick for PAiRS actions`;
     } else {
       const allStats = workspaces.map((w) => w.stats).filter((s): s is IndexStats => s !== undefined);
       if (allStats.length === 0) throw new Error('index not available yet');
@@ -195,11 +198,11 @@ async function refreshStatus(workspaces: Workspace[]): Promise<void> {
       const pct = totalEdgesForFuzzy > 0 ? ((fuzzyWeighted / totalEdgesForFuzzy) * 100).toFixed(0) : '0';
       const label = workspaces.length > 1 ? `${workspaces.length} folders · ` : '';
       statusBar.text = `$(symbol-structure) pairs ${label}${totals.symbols} sym · ${pct}% fuzzy`;
-      statusBar.tooltip = `PAiRS code index (${label}combined)\n${totals.files} files · ${totals.symbols} symbols · ${totals.edges} edges\nfuzzyRate ${pct}% · resolvableMisses ${totals.resolvableMisses}`;
+      statusBar.tooltip = `PAiRS code index (${label}combined)\n${totals.files} files · ${totals.symbols} symbols · ${totals.edges} edges\nfuzzyRate ${pct}% · resolvableMisses ${totals.resolvableMisses}\nClick for PAiRS actions`;
     }
   } catch (err) {
     statusBar.text = '$(warning) pairs: not indexed';
-    statusBar.tooltip = String((err as Error).message);
+    statusBar.tooltip = `${String((err as Error).message)}\nClick for PAiRS actions`;
   }
   statusBar.show();
 }
@@ -224,6 +227,7 @@ async function runLockedFullIndex(ws: Workspace, title: string, wait: boolean, r
         { wait }
       );
       if (r.skipped) {
+        log?.info(`[${ws.name}] full index skipped: another indexer holds the lock.`);
         void vscode.window.setStatusBarMessage(`PAiRS: another indexer is running on ${ws.name}; using its index.`, 5000);
       }
       await recomputeStats(ws);
@@ -384,21 +388,77 @@ async function findSymbol(ws: Workspace): Promise<void> {
   editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.InCenter);
 }
 
+/** Status-bar click target: a quick pick of PAiRS actions (nothing runs until the user chooses). */
+async function showMenu(): Promise<void> {
+  const items: Array<vscode.QuickPickItem & { run: () => Thenable<unknown> | void }> = [
+    { label: '$(refresh) Re-index', description: 'Update the index from changed files', run: () => vscode.commands.executeCommand('pairs.reindex') },
+    { label: '$(trash) Rebuild index from scratch', description: 'Drop the index and re-parse everything', run: () => vscode.commands.executeCommand('pairs.rebuildIndex') },
+    { label: '$(search) Find symbol', description: 'Search symbols by name', run: () => vscode.commands.executeCommand('pairs.findSymbol') },
+    { label: '$(type-hierarchy) Show module map', description: 'Subsystems, layers and cycles', run: () => vscode.commands.executeCommand('pairs.moduleMap') },
+    { label: '$(references) Show Relations window', description: 'Callers and callees of the symbol at the cursor', run: () => vscode.commands.executeCommand('pairs.showRelations') },
+    { label: '$(output) Show log', description: 'Open the PAiRS output channel', run: () => log?.show(true) },
+  ];
+  const pick = await vscode.window.showQuickPick(items, { placeHolder: 'PAiRS: choose an action' });
+  if (pick) await pick.run();
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const folders = vscode.workspace.workspaceFolders;
-  if (!folders || folders.length === 0) return; // no workspace → nothing to index
+  if (!folders || folders.length === 0) return; // no workspace → nothing to index (palette entries are hidden by `when`)
+
+  log = vscode.window.createOutputChannel('PAiRS', { log: true });
+  context.subscriptions.push(log);
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      void vscode.window
+        .showInformationMessage('PAiRS: workspace folders changed — reload the window to index them.', 'Reload Window')
+        .then((choice) => {
+          if (choice === 'Reload Window') void vscode.commands.executeCommand('workbench.action.reloadWindow');
+        });
+    })
+  );
 
   // One Workspace (root/store/indexer/parsers) per open folder — each folder
   // gets its own .pairs/index.db, so a multi-root workspace indexes every
-  // folder instead of silently skipping all but the first.
-  const workspaces = await Promise.all(folders.map((f) => openWorkspace(f, context.extensionPath)));
+  // folder instead of silently skipping all but the first. A folder whose
+  // store fails to open is skipped (one warning), not fatal for the rest.
+  const workspaces: Workspace[] = [];
+  const failed: string[] = [];
+  for (const f of folders) {
+    try {
+      workspaces.push(await openWorkspace(f, context.extensionPath));
+    } catch (err) {
+      failed.push(f.name);
+      log.error(`Failed to open index for ${f.name}: ${(err as Error).stack ?? (err as Error).message}`);
+    }
+  }
+  if (failed.length > 0) {
+    void vscode.window
+      .showWarningMessage(`PAiRS: could not open the index for ${failed.join(', ')}. See the PAiRS log for details.`, 'Show Log')
+      .then((choice) => {
+        if (choice === 'Show Log') log?.show(true);
+      });
+  }
   allWorkspaces = workspaces;
+
+  if (workspaces.length === 0) {
+    // Commands are declared in package.json: register them so they explain
+    // themselves instead of failing with "command not found".
+    for (const id of ['pairs.reindex', 'pairs.rebuildIndex', 'pairs.findSymbol', 'pairs.moduleMap', 'pairs.showRelations', 'pairs.showMenu']) {
+      context.subscriptions.push(
+        vscode.commands.registerCommand(id, () => {
+          void vscode.window.showWarningMessage('PAiRS: no workspace folder could be indexed. See the PAiRS log for details.');
+        })
+      );
+    }
+    return;
+  }
 
   for (const ws of workspaces) {
     context.subscriptions.push({
       // Merge the WAL, then close. Best-effort — the process may already be
       // exiting.
-      dispose: () => void ws.store.checkpoint().finally(() => ws.store.dispose()),
+      dispose: () => void ws.store.checkpoint().catch(() => {}).finally(() => ws.store.dispose()).catch(() => {}),
     });
     context.subscriptions.push({ dispose: () => ws.parsers.dispose() });
     // `.pairs/watcher.json` heartbeat: tells one-shot CLIs this window keeps
@@ -408,7 +468,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
 
   statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBar.command = 'pairs.reindex';
+  statusBar.command = 'pairs.showMenu';
   context.subscriptions.push(statusBar);
   // The active editor determines which folder's stats the status bar shows
   // (falling back to the aggregate) — react to editor switches, not just
@@ -416,6 +476,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => void refreshStatus(allWorkspaces)));
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('pairs.showMenu', () => showMenu()),
     vscode.commands.registerCommand('pairs.reindex', async () => {
       const ws = await pickWorkspace(workspaces);
       if (ws) await reindex(ws);
@@ -438,11 +499,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // extension to reveal a module (Enter or double-click on a node), it
       // never mutates the graph.
       const map = await moduleMap(ws.store);
+      const existing = moduleMapPanels.get(ws.name);
+      if (existing) {
+        existing.webview.html = moduleMapHtml(map);
+        existing.reveal();
+        return;
+      }
       const panel = vscode.window.createWebviewPanel('pairsModuleMap', `PAiRS Module Map — ${ws.name}`, vscode.ViewColumn.Active, { enableScripts: true });
+      moduleMapPanels.set(ws.name, panel);
+      panel.onDidDispose(() => {
+        if (moduleMapPanels.get(ws.name) === panel) moduleMapPanels.delete(ws.name);
+      });
       panel.webview.html = moduleMapHtml(map);
       panel.webview.onDidReceiveMessage(async (msg: { type?: string; module?: string }) => {
         if (msg?.type !== 'reveal' || !msg.module) return;
-        const uri = vscode.Uri.file(path.join(ws.root, msg.module));
+        const abs = path.resolve(ws.root, msg.module);
+        const relToRoot = path.relative(ws.root, abs);
+        if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) return; // never reveal outside the workspace
+        const uri = vscode.Uri.file(abs);
         try {
           await vscode.commands.executeCommand('revealInExplorer', uri);
         } catch {
@@ -459,7 +533,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Kind-aware insight section in the editor hover (`pairs.hover.enabled`).
   // Source Insight-style Relations window (`pairs.relations.enabled`, off by
   // default). While it is visible the hover section steps aside.
-  registerLocationsView(context);
   const relations = registerRelationsView(context, workspaces);
   const invalidateHover = registerInsightHover(context, workspaces, relations.visible);
   invalidateInsight = () => {
@@ -482,11 +555,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       idleTimer = undefined;
     };
     context.subscriptions.push({ dispose: clearIdle });
-    const queue = new WatchQueue({
+    // "database is locked" while a CLI indexes is transient: retry a failed
+    // path up to twice, ~2 s apart. No popups — just the log.
+    const retries = new Map<string, number>();
+    const queue: WatchQueue = new WatchQueue({
       indexFile: (p) => whileBusy(ws, () => ws.indexer.indexFile(p)),
       removeFile: (p) => whileBusy(ws, () => ws.indexer.removeFile(p)),
-      onFlushed: async () => {
-        await ws.store.checkpoint();
+      onError: (p, err) => {
+        const n = retries.get(p) ?? 0;
+        log?.warn(`[${ws.name}] indexing ${p} failed (attempt ${n + 1}): ${err.message}`);
+        if (n < 2) {
+          retries.set(p, n + 1);
+          // Re-check the disk at retry time: a failed delete must be retried as a delete.
+          setTimeout(() => (fsSync.existsSync(path.join(ws.root, p)) ? queue.changed(p) : queue.deleted(p)), 2000);
+        } else {
+          retries.delete(p);
+        }
+      },
+      onFlushError: (err) => log?.error(`[${ws.name}] post-flush refresh failed: ${err.message}`),
+      onFlushed: async (changed, removed) => {
+        for (const p of [...changed, ...removed]) retries.delete(p);
+        // Best effort (a CLI may hold the writer): a failed checkpoint must not
+        // skip the hover/status refresh below.
+        await ws.store.checkpoint().catch((err: unknown) => log?.warn(`[${ws.name}] checkpoint skipped: ${(err as Error).message}`));
         invalidateInsight();
         await recomputeStats(ws);
         await refreshStatus(allWorkspaces);
@@ -516,6 +607,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // wait:false — if a CLI is already indexing this root, skip and just
     // refresh the status from its result.
     void reindex(ws, false).catch((err: unknown) => {
+      log?.error(`[${ws.name}] indexing failed: ${(err as Error).stack ?? (err as Error).message}`);
       void vscode.window.showWarningMessage(`PAiRS: indexing ${ws.name} failed — ${(err as Error).message}`);
     });
   }

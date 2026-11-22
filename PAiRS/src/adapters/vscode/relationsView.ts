@@ -72,7 +72,18 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   let stale = false;
   /** Selection events caused by our own jumps are not "the user clicked something". */
   let ignoreSelectionUntil = 0;
+  /** Draw generation (latest draw wins). */
   let seq = 0;
+  /** Cursor-resolution generation: separate so a cursor move that resolves to nothing never aborts a draw. */
+  let edSeq = 0;
+
+  /** Resolve a webview-supplied workspace-relative path; undefined if it escapes the root. */
+  const insideRoot = (root: string, file: string): vscode.Uri | undefined => {
+    const abs = path.resolve(root, file);
+    const rel = path.relative(root, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+    return vscode.Uri.file(abs);
+  };
 
   const post = (m: unknown): void => {
     void view?.webview.postMessage(m);
@@ -95,7 +106,7 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
       if (my !== seq) return;
       stale = false;
       sendPrefs();
-      post({ type: 'graph', graph });
+      post({ type: 'graph', graph, center: sym.id });
     } catch {
       // Store closed / mid-rebuild: keep the old diagram, never surface an error.
       post({ type: 'busy', on: false });
@@ -129,16 +140,16 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
     const word = doc.getText(range);
     if (!IDENT.test(word)) return;
     const file = toPosix(path.relative(ws.root, doc.uri.fsPath));
-    const my = ++seq;
+    const my = ++edSeq;
     try {
       const hit = await resolveSymbolAt(ws.store, file, position.line + 1, word);
-      if (my !== seq) return;
+      if (my !== edSeq) return;
       if (hit) {
         await navigate({ ws: ws.name, id: hit.symbol.id });
         return;
       }
       const found = await ws.store.lookup(word);
-      if (my !== seq) return;
+      if (my !== edSeq) return;
       const cands = Array.isArray(found) ? found : found.candidates;
       if (cands.length > 1 && offerChoices) {
         post({ type: 'choices', word, total: cands.length, candidates: cands.slice(0, 24).map(slim) });
@@ -154,18 +165,24 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   async function openAt(wsName: string, file: string, line: number, name: string): Promise<void> {
     const ws = byName.get(wsName);
     if (!ws) return;
-    const uri = vscode.Uri.file(path.join(ws.root, file));
-    ignoreSelectionUntil = Date.now() + 600;
-    const doc = await vscode.workspace.openTextDocument(uri);
-    const ln = Math.min(Math.max(0, line - 1), Math.max(0, doc.lineCount - 1));
-    const text = doc.lineAt(ln).text;
-    // Select the name on that line (whole-word), else just put the caret there.
-    const lit = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const m = new RegExp(`(?<![\\p{L}\\p{N}_$])${lit}(?![\\p{L}\\p{N}_$])`, 'u').exec(text);
-    const start = new vscode.Position(ln, m ? m.index : doc.lineAt(ln).firstNonWhitespaceCharacterIndex);
-    const end = m ? start.translate(0, name.length) : start;
-    ignoreSelectionUntil = Date.now() + 600;
-    await vscode.window.showTextDocument(doc, { selection: new vscode.Range(start, end), preserveFocus: true, preview: true });
+    const uri = insideRoot(ws.root, file);
+    if (!uri) return;
+    try {
+      ignoreSelectionUntil = Date.now() + 600;
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const ln = Math.min(Math.max(0, line - 1), Math.max(0, doc.lineCount - 1));
+      const text = doc.lineAt(ln).text;
+      // Select the name on that line (whole-word), else just put the caret there.
+      const lit = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = new RegExp(`(?<![\\p{L}\\p{N}_$])${lit}(?![\\p{L}\\p{N}_$])`, 'u').exec(text);
+      const start = new vscode.Position(ln, m ? m.index : doc.lineAt(ln).firstNonWhitespaceCharacterIndex);
+      const end = m ? start.translate(0, name.length) : start;
+      ignoreSelectionUntil = Date.now() + 600;
+      await vscode.window.showTextDocument(doc, { selection: new vscode.Range(start, end), preserveFocus: true, preview: true });
+    } catch {
+      // Deleted / unreadable file: a transient status-bar note, no error toast.
+      vscode.window.setStatusBarMessage('PAiRS: file no longer exists', 4000);
+    }
   }
 
   function asFrontier(v: unknown): Frontier | undefined {
@@ -180,12 +197,16 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   }
 
   async function expand(f: Frontier, all: boolean): Promise<void> {
-    const ws = current && byName.get(current.ws);
-    if (!ws) return;
+    const cur = current;
+    const ws = cur && byName.get(cur.ws);
+    if (!cur || !ws) return;
+    const my = seq;
     try {
       const res = await expandNode(ws.store, f, { includeFuzzy: fuzzy, all, levels: 1, maxPerNode: cfg().get<number>('maxPerNode', 12) });
+      // Re-centered or redrawn meanwhile: this reply belongs to another graph (the new draw clears busy).
+      if (current !== cur || seq !== my) return;
       const nodes: RelNode[] = res.nodes;
-      post({ type: 'expanded', key: f.key, side: f.side, nodes, hidden: Object.fromEntries(res.hidden) });
+      post({ type: 'expanded', key: f.key, side: f.side, nodes, hidden: Object.fromEntries(res.hidden), center: cur.id });
     } catch {
       post({ type: 'busy', on: false });
     }
@@ -211,9 +232,10 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
       }
       case 'all': {
         if (!current || (m.side !== 'in' && m.side !== 'out')) return;
-        const ws = byName.get(current.ws);
-        const sym = ws && (await ws.store.get(current.id));
-        if (sym) await expand({ key: 'c', id: sym.id, kind: sym.kind, file: sym.file, side: m.side, depth: 0, path: [sym.id] }, true);
+        const cur = current;
+        const ws = byName.get(cur.ws);
+        const sym = ws && (await ws.store.get(cur.id));
+        if (sym && current === cur) await expand({ key: 'c', id: sym.id, kind: sym.kind, file: sym.file, side: m.side, depth: 0, path: [sym.id] }, true);
         return;
       }
       case 'back':
@@ -276,17 +298,18 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(RELATIONS_VIEW, provider),
     vscode.window.onDidChangeTextEditorSelection((e) => {
-      if (!view?.visible || !follow) return;
-      // Our own jumps from the diagram must not re-center it.
-      if (Date.now() < ignoreSelectionUntil) return;
-      if (e.selections.length !== 1) return;
       // Typing moves the caret too; only follow moves that did not edit the text.
+      // Tracked even while hidden/pinned so the first event after showing isn't mistaken for an edit.
       const key = e.textEditor.document.uri.toString();
       const version = e.textEditor.document.version;
       const edited = lastVersion.has(key) && lastVersion.get(key) !== version;
       lastVersion.delete(key);
       lastVersion.set(key, version);
       if (lastVersion.size > 64) lastVersion.delete(lastVersion.keys().next().value as string);
+      if (!view?.visible || !follow) return;
+      // Our own jumps from the diagram must not re-center it.
+      if (Date.now() < ignoreSelectionUntil) return;
+      if (e.selections.length !== 1) return;
       if (edited) return;
       const byMouse = e.kind === vscode.TextEditorSelectionChangeKind.Mouse;
       if (timer !== undefined) clearTimeout(timer);
@@ -297,11 +320,29 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
     }),
     vscode.commands.registerCommand(SHOW_CMD, async () => {
       const editor = vscode.window.activeTextEditor;
-      if (!cfg().get<boolean>('enabled', false)) {
-        await cfg().update('enabled', true, vscode.ConfigurationTarget.Global);
+      const scoped = vscode.workspace.getConfiguration('pairs.relations', editor?.document.uri);
+      if (!scoped.get<boolean>('enabled', false)) {
+        // Write where the effective value lives, else a workspace-level `false` would win over Global.
+        const insp = scoped.inspect<boolean>('enabled');
+        const target =
+          insp?.workspaceFolderValue !== undefined
+            ? vscode.ConfigurationTarget.WorkspaceFolder
+            : insp?.workspaceValue !== undefined
+              ? vscode.ConfigurationTarget.Workspace
+              : vscode.ConfigurationTarget.Global;
+        await scoped.update('enabled', true, target);
       }
       await vscode.commands.executeCommand(`${RELATIONS_VIEW}.focus`);
       await fromEditor(editor, true);
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration('pairs.relations')) return;
+      if (e.affectsConfiguration('pairs.relations.depth')) depth = Math.min(6, Math.max(1, cfg().get<number>('depth', 2)));
+      const redraw = e.affectsConfiguration('pairs.relations.depth') || e.affectsConfiguration('pairs.relations.maxPerNode');
+      if (redraw && view?.visible) {
+        if (current) void draw(current);
+        else sendPrefs();
+      } else if (e.affectsConfiguration('pairs.relations.depth')) sendPrefs();
     }),
     { dispose: () => timer !== undefined && clearTimeout(timer) }
   );

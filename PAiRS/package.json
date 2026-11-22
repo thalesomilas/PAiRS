@@ -81,8 +81,22 @@
       {
         "command": "pairs.showRelations",
         "title": "PAiRS: Show Relations Window"
+      },
+      {
+        "command": "pairs.showMenu",
+        "title": "PAiRS: Show Menu"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        { "command": "pairs.reindex", "when": "workspaceFolderCount > 0" },
+        { "command": "pairs.rebuildIndex", "when": "workspaceFolderCount > 0" },
+        { "command": "pairs.findSymbol", "when": "workspaceFolderCount > 0" },
+        { "command": "pairs.moduleMap", "when": "workspaceFolderCount > 0" },
+        { "command": "pairs.showRelations", "when": "workspaceFolderCount > 0" },
+        { "command": "pairs.showMenu", "when": "workspaceFolderCount > 0" }
+      ]
+    },
     "viewsContainers": {
       "panel": [
         {
@@ -101,12 +115,6 @@
           "contextualTitle": "PAiRS Relations",
           "icon": "assets/relations.svg",
           "when": "config.pairs.relations.enabled"
-        },
-        {
-          "id": "pairs.locations",
-          "name": "Locations",
-          "contextualTitle": "PAiRS Locations",
-          "icon": "assets/relations.svg"
         }
       ]
     },
