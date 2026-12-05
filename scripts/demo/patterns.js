@@ -27,6 +27,12 @@ exports.run = async () => {
     doc.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.InCenter);
     await sleep(3500);
   }
+  // Then what the diagram actually looks like.
+  await run('markdown.showPreviewToSide');
+  await sleep(3000);
+  await run('workbench.action.toggleMaximizeEditorGroup');
+  await sleep(6000);
+  await run('workbench.action.toggleMaximizeEditorGroup');
   const term = vscode.window.createTerminal({ name: 'pairs', shellPath: '/bin/bash', shellArgs: ['--norc', '--noprofile'], env: { PS1: '$ ' } });
   term.show();
   await run('workbench.action.toggleMaximizedPanel');
