@@ -15,7 +15,7 @@
  * chat participant, no embeddings — code graph only.
  */
 
-import { atlas } from '../../core/analyze/atlas';
+import { antiPatternsPerModule, atlas } from '../../core/analyze/atlas';
 import { fileChurn } from '../../platform/gitChurn';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
@@ -301,6 +301,8 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
         store: ws.store,
         root: ws.root,
         readSource,
+        // git log honours repo config, so only in a trusted folder.
+        churn: async () => (vscode.workspace.isTrusted ? fileChurn(ws.root) : new Map()),
         collectDiff: async (src) => {
           // `git diff` honours repo-local config (e.g. core.fsmonitor) that can
           // run arbitrary commands, so it must not run in an untrusted folder.
@@ -509,7 +511,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // never mutates the graph.
       const map = await moduleMap(ws.store);
       // Project-map overlay (risk, churn, tests); a failure only loses the overlay.
-      const overlay = await atlas(ws.store, { churn: () => fileChurn(ws.root), limit: Number.MAX_SAFE_INTEGER }).catch(() => undefined);
+      const overlay = await atlas(ws.store, {
+        churn: async () => (vscode.workspace.isTrusted ? fileChurn(ws.root) : new Map()),
+        antiPatternsByModule: antiPatternsPerModule(ws.store),
+        limit: Number.MAX_SAFE_INTEGER,
+      }).catch(() => undefined);
       const existing = moduleMapPanels.get(ws.name);
       if (existing) {
         existing.webview.html = moduleMapHtml(map, undefined, overlay);

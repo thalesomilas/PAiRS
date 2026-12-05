@@ -193,11 +193,11 @@ export const codeToolSchemas = {
 
   analyze: {
     description:
-      'Workspace analyses by `kind`: dead_code (zero-reference candidates), fan_out (most outgoing calls), ' +
-      'cycles (module/type), test_gap (exported symbols no test references), anti_patterns (god class, long method, ' +
-      'cycles, hubs, ... with numbers).',
+      'Workspace analyses by `kind`: dead_code (unreferenced), fan_out (most calls out), ' +
+      'cycles (module/type), test_gap (untested exports), anti_patterns (god class, long method, hubs...), ' +
+      'risk (modules by churn, tests, cycles, anti-patterns).',
     input: z.object({
-      kind: z.enum(['dead_code', 'fan_out', 'cycles', 'test_gap', 'anti_patterns']),
+      kind: z.enum(['dead_code', 'fan_out', 'cycles', 'test_gap', 'anti_patterns', 'risk']),
       scope: z.enum(['module', 'type']).default('module').describe('cycles only.'),
       pathPrefix: z.string().optional().describe('Only files under this directory.'),
       excludePath: z.string().optional().describe('Skip files under this directory.'),

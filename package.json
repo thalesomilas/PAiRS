@@ -930,7 +930,7 @@
         "name": "pairs_analyze",
         "displayName": "PAiRS: analyze (dead code, cycles, hotspots)",
         "toolReferenceName": "pairsAnalyze",
-        "modelDescription": "Workspace analyses by `kind`: dead_code (zero-reference candidates), fan_out (most outgoing calls), cycles (module/type), test_gap (exported symbols no test references), anti_patterns (god class, long method, cycles, hubs, ... with numbers).",
+        "modelDescription": "Workspace analyses by `kind`: dead_code (unreferenced), fan_out (most calls out), cycles (module/type), test_gap (untested exports), anti_patterns (god class, long method, hubs...), risk (modules by churn, tests, cycles, anti-patterns).",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -942,7 +942,8 @@
                 "fan_out",
                 "cycles",
                 "test_gap",
-                "anti_patterns"
+                "anti_patterns",
+                "risk"
               ]
             },
             "scope": {

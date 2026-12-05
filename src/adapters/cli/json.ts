@@ -11,6 +11,7 @@
  * since every dropped key is repeated once per row.
  */
 
+import { atlas, antiPatternsPerModule, type AtlasChurnFn } from '../../core/analyze/atlas';
 import type { CodeStore } from '../../store/graph/codeStore';
 import type {
   AmbiguousSymbol,
@@ -567,7 +568,7 @@ export function jsonModuleMap(store: CodeStore, input: CodeToolInput<'module_map
   });
 }
 
-export function jsonAnalyze(store: CodeStore, input: CodeToolInput<'analyze'>): Promise<unknown> {
+export function jsonAnalyze(store: CodeStore, input: CodeToolInput<'analyze'>, churn?: AtlasChurnFn): Promise<unknown> {
   return guarded(store, async () => {
     const probe = 101;
     const paged = <T>(rows: T[]): { rows: T[]; more?: number } => ({
@@ -599,6 +600,12 @@ export function jsonAnalyze(store: CodeStore, input: CodeToolInput<'analyze'>): 
         const cycles = await store.findCycles({ edge: 'DEPENDS_ON', scope: input.scope, pathPrefix: input.pathPrefix, limit: 101 });
         const { page, paging } = paginate(cycles, input.limit);
         return { kind: input.kind, scope: input.scope, ...paging, cycles: page };
+      }
+      case 'risk': {
+        const a = await atlas(store, { churn, antiPatternsByModule: antiPatternsPerModule(store), limit: Number.MAX_SAFE_INTEGER });
+        const rows = input.pathPrefix ? a.rows.filter((r) => r.module === input.pathPrefix || r.module.startsWith(`${input.pathPrefix!.replace(/\/$/, '')}/`)) : a.rows;
+        const { page, paging } = paginate(rows, input.limit);
+        return { kind: input.kind, ...paging, totals: a.totals, cycles: a.cycles, layerViolations: a.layerViolations, modules: page };
       }
       case 'anti_patterns': {
         const res = await antiPatterns(store, {

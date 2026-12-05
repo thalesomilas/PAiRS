@@ -28,6 +28,7 @@ import { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
 import { nodeSqlDriver } from '../../store/graph/sqliteDriver';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
+import { fileChurn } from '../../platform/gitChurn';
 import { createMcpServer } from './server';
 
 const MAX_READ_BYTES = 1024 * 1024;
@@ -77,6 +78,7 @@ async function main(): Promise<void> {
     root,
     readSource,
     collectDiff: (src) => collectDiffHunks(root, src),
+    churn: () => fileChurn(root),
   });
 
   // Keep the index fresh for the lifetime of the MCP server, exactly like

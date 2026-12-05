@@ -19,6 +19,7 @@ import { setupClaude } from './setup';
 import { discoverWorkspaceRoot } from '../../platform/workspaceRoot';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
+import { fileChurn } from '../../platform/gitChurn';
 import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
 import {
   jsonAnalyze,
@@ -78,7 +79,7 @@ async function renderToolJson(
     case 'module_map':
       return jsonModuleMap(store, data as CodeToolInput<'module_map'>);
     case 'analyze':
-      return jsonAnalyze(store, data as CodeToolInput<'analyze'>);
+      return jsonAnalyze(store, data as CodeToolInput<'analyze'>, () => fileChurn(root));
     case 'rename_symbol':
       return jsonRenameSymbol(store, root, data as CodeToolInput<'rename_symbol'>);
     case 'grep_symbols':
@@ -240,6 +241,7 @@ async function main(): Promise<void> {
     root,
     readSource,
     collectDiff: (src) => collectDiffHunks(root, src),
+    churn: () => fileChurn(root),
   });
 
   try {

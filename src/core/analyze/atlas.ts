@@ -6,6 +6,7 @@
  */
 
 import type { CodeStore } from '../../store/graph/codeStore';
+import { antiPatterns, ANTI_PATTERN_LABEL } from './antiPatterns';
 import { isNonModuleFile, moduleKeyOf, moduleMap, type ModuleMapOptions } from './moduleMap';
 
 /** Per-file churn, structurally identical to platform/gitChurn's FileChurn. */
@@ -25,6 +26,22 @@ export interface AtlasAntiPatterns {
 
 /** Plug-in point for anti-pattern counts (module keys in, module -> summary out). */
 export type AntiPatternsByModule = (modules: string[]) => Promise<Map<string, AtlasAntiPatterns>>;
+
+/** Anti-pattern counts per module, from one antiPatterns pass. */
+export function antiPatternsPerModule(store: CodeStore, mm: ModuleMapOptions = {}): AntiPatternsByModule {
+  return async () => {
+    const res = await antiPatterns(store, { limit: Number.MAX_SAFE_INTEGER });
+    const out = new Map<string, AtlasAntiPatterns>();
+    for (const f of res.findings) {
+      const key = moduleKeyOf(f.symbol.file, mm);
+      const row = out.get(key) ?? { count: 0, top: [] };
+      row.count++;
+      if (row.top.length < 3) row.top.push(`${ANTI_PATTERN_LABEL[f.kind]} ${f.symbol.name}`);
+      out.set(key, row);
+    }
+    return out;
+  };
+}
 
 export interface AtlasOptions extends ModuleMapOptions {
   churn?: AtlasChurnFn;

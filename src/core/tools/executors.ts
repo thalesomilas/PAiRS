@@ -9,6 +9,7 @@
  * text, not JSON — agents read prose more reliably and it costs fewer tokens.
  */
 
+import { atlas, antiPatternsPerModule, renderAtlas, type AtlasChurnFn } from '../analyze/atlas';
 import type { CodeStore } from '../../store/graph/codeStore';
 import type { AmbiguousSymbol, DeadCodeCandidate, EdgeKind, SymbolRecord } from '../indexer/types';
 import { impact, IMPACT_MAX_NODES } from '../analyze/impact';
@@ -45,6 +46,8 @@ export interface ExecutorDeps {
    * an empty blast radius from a missing diff source would read as "safe".
    */
   collectDiff?: (src: { rev?: string; staged?: boolean }) => Promise<DiffHunk[]>;
+  /** Per-file git churn for analyze risk; absent → risk ranks without churn. */
+  churn?: AtlasChurnFn;
 }
 
 export type Executors = {
@@ -998,6 +1001,12 @@ export function createExecutors(deps: ExecutorDeps): Executors {
           const ring = (c: string[]): string =>
             (c.length > CYCLE_MEMBERS_MAX ? [...c.slice(0, CYCLE_MEMBERS_MAX), `… +${c.length - CYCLE_MEMBERS_MAX} more`] : [...c, c[0]!]).join(' → ');
           return `${page.length} cycle(s):\n` + page.map((c, i) => `  ${i + 1}. ${ring(c)}`).join('\n') + note;
+        }
+        case 'risk': {
+          const a = await atlas(store, { churn: deps.churn, antiPatternsByModule: antiPatternsPerModule(store), limit: Number.MAX_SAFE_INTEGER });
+          if (input.pathPrefix) a.rows = a.rows.filter((r) => r.module === input.pathPrefix || r.module.startsWith(`${input.pathPrefix!.replace(/\/$/, '')}/`));
+          if (a.rows.length === 0) return 'No modules indexed (given filters).';
+          return renderAtlas(a, input.limit);
         }
         case 'anti_patterns': {
           const res = await antiPatterns(store, {
