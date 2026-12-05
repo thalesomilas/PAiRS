@@ -243,6 +243,10 @@ npm run link-cli       # optional: put the dev `pairs` on PATH (npm run unlink-c
 
 **Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo` re-records the Live Changes GIF at the top of this page (Linux, needs `Xvfb` and `ffmpeg`). It runs `scripts/demo/drive.js` as a VS Code extension test: scripted edits go to the workspace, Live Changes picks them up, and the window is filmed.
 
+`npx vscode-test --label copilot-simulation` runs a second VS Code test where no Copilot is driven: a simulated coding assistant types a new class and then changes `login` in the demo workspace, and the tests check what PAiRS reports (added, changed, removed, and the unchanged caller of a changed function). `bash scripts/record-live-view-test.sh` films that run into the GIF below (Linux, needs `Xvfb` and `ffmpeg`).
+
+![Live Changes during a simulated Copilot run in a real VS Code window: a new SessionStore class is listed as NEW, then login is flagged as needing attention because its signature changed while its caller did not, with a diagram and captions](assets/live-view-copilot-test.gif)
+
 The first build compiles the GDScript grammar to wasm (no prebuilt exists), which downloads a small toolchain once and caches the result. See [CONTRIBUTING](https://github.com/thalesomilas/PAiRS/blob/main/.github/CONTRIBUTING.md).
 
 ---
