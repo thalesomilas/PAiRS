@@ -18,6 +18,7 @@
  */
 
 import type { CodeStore } from '../../store/graph/codeStore';
+import { detectPatterns, patternLabel, type PatternHint } from './designPatterns';
 import type { CodeLang, EdgeConfidence, EdgeRecord, SymbolKind, SymbolRecord } from '../indexer/types';
 
 export interface ClassDiagramOptions {
@@ -48,6 +49,8 @@ export interface DiagramType {
   symbol: SymbolRecord;
   stereotype: string | null;
   members: DiagramMember[];
+  /** Likely design patterns (structural hints, not proof). */
+  patterns?: PatternHint[];
 }
 
 export type RelationKind = 'extends' | 'implements' | 'composition' | 'aggregation' | 'association';
@@ -545,14 +548,29 @@ export async function classDiagram(store: CodeStore, opts: ClassDiagramOptions =
   const kept = new Set(ordered.slice(0, limit));
   const symbols = inScope.filter((s) => kept.has(s.id));
   const ids = mermaidIds(symbols);
+  // Over every type in scope, so a strategy's implementers count even when not drawn.
+  const patterns = detectPatterns([...infos.values()], relations);
   return {
     types: symbols.map((s) => {
       const info = infos.get(s.id)!;
-      return { id: ids.get(s.id)!, symbol: s, stereotype: info.stereotype, members: info.members };
+      const p = patterns.get(s.id);
+      return { id: ids.get(s.id)!, symbol: s, stereotype: info.stereotype, members: info.members, ...(p ? { patterns: p } : {}) };
     }),
     relations: relations.filter((r) => kept.has(r.fromId) && kept.has(r.toId)),
     omitted: ordered.length - kept.size,
   };
+}
+
+/**
+ * Likely design patterns of one type, judged among the types of its own
+ * directory (enough for a strategy's implementers next to it, cheap to read).
+ */
+export async function typePatterns(store: CodeStore, seed: SymbolRecord, read?: ReadSource): Promise<PatternHint[]> {
+  if (!TYPE_KINDS.includes(seed.kind)) return [];
+  const slash = seed.file.lastIndexOf('/');
+  const res = await classDiagram(store, { name: seed.qualified, path: slash > 0 ? seed.file.slice(0, slash) : seed.file, depth: 0, limit: 1 }, read);
+  if ('error' in res) return [];
+  return res.types.find((t) => t.symbol.id === seed.id)?.patterns ?? [];
 }
 
 // -- Rendering ---------------------------------------------------------------------------
@@ -604,8 +622,9 @@ export function renderClassDiagram(res: ClassDiagramResult): string {
   for (const t of res.types) {
     const label = t.id === t.symbol.name ? '' : `["${t.symbol.name.replace(/["\n]/g, '')}"]`;
     const body = [...new Set(t.members.map(memberLine))];
-    if (t.stereotype) body.unshift(`<<${t.stereotype}>>`);
-    const max = MEMBERS_SHOWN + (t.stereotype ? 1 : 0);
+    const tag = [t.stereotype, t.patterns?.length ? patternLabel(t.patterns) : null].filter(Boolean).join(' · ');
+    if (tag) body.unshift(`<<${tag}>>`);
+    const max = MEMBERS_SHOWN + (tag ? 1 : 0);
     if (body.length > max) body.splice(max, body.length - max, `… +${body.length - max} more`);
     if (body.length === 0) lines.push(`  class ${t.id}${label}`);
     else lines.push(`  class ${t.id}${label} {`, ...body.map((b) => `    ${b}`), '  }');

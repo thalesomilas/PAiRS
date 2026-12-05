@@ -70,7 +70,7 @@ async function renderToolJson(
     case 'call_path':
       return jsonCallPath(store, data as CodeToolInput<'call_path'>);
     case 'class_info':
-      return jsonClassInfo(store, data as CodeToolInput<'class_info'>);
+      return jsonClassInfo(store, data as CodeToolInput<'class_info'>, readSource);
     case 'who_calls':
       return jsonWhoCalls(store, data as CodeToolInput<'who_calls'>);
     case 'file_deps':

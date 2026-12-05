@@ -110,7 +110,7 @@ const SCRIPT = `
   var W = ${BOX.w}, H = ${BOX.h}, ROW = ${BOX.h + BOX.gapY};
   var scenes = [], si = 0, bi = 0, playing = true, speed = 1, hover = false, timer = null, replay = false;
   var boxes = {}, seen = {}, drawn = null, view = null, frame = 0;
-  var net = false, review = null, note = '', opened = {};
+  var net = false, review = null, note = '', opened = {}, wasEnded = false;
   var SOURCE_COLORS = ['#7c3aed', '#0369a1', '#15803d', '#be185d', '#b45309', '#0f766e'];
   var LOOKED = { reviewed: 'since you last looked', session: 'since the session started' };
   var $ = function (id) { return document.getElementById(id); };
@@ -397,6 +397,13 @@ const SCRIPT = `
     if (net && review) {
       var c = review.counts;
       overview(host);
+      if (review.overall) {
+        var whole = document.createElement('button');
+        whole.className = 'mod whole'; whole.setAttribute('data-id', review.overall);
+        whole.textContent = '▦ Whole picture'; whole.title = 'All the changes in one diagram';
+        whole.onclick = function () { pick(review.overall); };
+        host.appendChild(whole);
+      }
       if (c.attention) {
         var h = document.createElement('h3'); h.textContent = '⚠ ' + c.attention + (c.attention === 1 ? ' needs attention' : ' need attention'); host.appendChild(h);
         review.items.forEach(function (i) { if (i.level === 'attention') row(i, host, true); });
@@ -423,7 +430,7 @@ const SCRIPT = `
     var current = scenes[si], fresh = -1, i;
     review = v;
     var reasons = {}; v.items.forEach(function (it) { reasons[it.id] = it.reason; });
-    for (i = 0; i < v.plays.length && fresh < 0; i++) if (!before[v.plays[i].id + '\\n' + reasons[v.plays[i].id]]) fresh = i;
+    for (i = 0; i < v.plays.length && fresh < 0; i++) if (v.plays[i].id !== v.overall && !before[v.plays[i].id + '\\n' + reasons[v.plays[i].id]]) fresh = i;
     var same = -1;
     for (i = 0; i < v.plays.length; i++) if (current && v.plays[i].id === current.id) same = i;
     net = true;
@@ -508,6 +515,9 @@ const SCRIPT = `
     } else if (m.type === 'session') {
       var sb = $('session');
       sb.hidden = !m.text; sb.textContent = m.text || ''; sb.className = m.ended ? 'done' : '';
+      // An agent finished: open on the picture of everything it did.
+      if (m.ended && !wasEnded && net && review && review.overall && !replay) pick(review.overall);
+      wasEnded = !!m.ended;
       sb.title = m.reason || '';
     } else if (m.type === 'show') {
       scenes = [m.scene]; si = 0; bi = 0; playing = true; drawn = null; show();

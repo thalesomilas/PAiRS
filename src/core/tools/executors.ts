@@ -17,7 +17,8 @@ import type { DiffHunk } from '../analyze/diffImpact';
 import { hierarchy, type HierarchyNode } from '../analyze/hierarchy';
 import { callerTree, callPaths, type CallerNode, type CallerTree, type CallPaths } from '../analyze/callPath';
 import { classInfo, type ClassInfo, type ClassUser } from '../analyze/classInfo';
-import { classDiagram, renderClassDiagram } from '../analyze/classDiagram';
+import { classDiagram, renderClassDiagram, typePatterns } from '../analyze/classDiagram';
+import { patternProse } from '../analyze/designPatterns';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
 import { buildBrief, renderBrief } from '../analyze/brief';
@@ -870,8 +871,10 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         return `"${res.name}" is ambiguous (${res.candidates.length} types); pass path or a qualified name:\n${rows.join('\n')}`;
       }
       if (res.types.length === 0) return `No classes/interfaces/structs/traits/enums indexed${input.path ? ` under "${input.path}"` : ''}.`;
-      const out = renderClassDiagram(res);
-      // A Mermaid comment, so the output stays a valid diagram.
+      let out = renderClassDiagram(res);
+      // Mermaid comments, so the output stays a valid diagram.
+      const hinted = res.types.filter((t) => t.patterns?.length);
+      if (hinted.length) out += `\n%% likely patterns (structural hints): ${hinted.map((t) => `${t.symbol.name}: ${patternProse(t.patterns!)}`).join(' | ')}`;
       return res.omitted === 0 ? out : `${out}\n%% ${moreFooter(res.omitted, { limit: input.limit, max: 200 }).trim()}`;
     },
 
@@ -927,7 +930,9 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       if ('message' in r) return r.message;
       const info = await classInfo(store, r.sym.id, input.depth, input.includeFuzzy);
       if (!info) return `No symbol id for "${input.name}".`;
-      return renderClassInfo(info, input.limit);
+      const patterns = await typePatterns(store, r.sym, deps.readSource);
+      const out = renderClassInfo(info, input.limit);
+      return patterns.length ? `${out}\nlikely patterns: ${patternProse(patterns)}` : out;
     },
 
     async file_deps(input) {

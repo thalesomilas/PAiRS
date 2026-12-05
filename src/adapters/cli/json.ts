@@ -27,7 +27,7 @@ import type { DiffHunk } from '../../core/analyze/diffImpact';
 import { hierarchy } from '../../core/analyze/hierarchy';
 import { callerTree, callPaths, type CallerNode } from '../../core/analyze/callPath';
 import { classInfo } from '../../core/analyze/classInfo';
-import { classDiagram, renderClassDiagram } from '../../core/analyze/classDiagram';
+import { classDiagram, renderClassDiagram, typePatterns } from '../../core/analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../../core/analyze/moduleMap';
 import { planRename, applyPlan } from '../../core/tools/rename';
 import {
@@ -362,17 +362,19 @@ export function jsonCallPath(store: CodeStore, input: CodeToolInput<'call_path'>
   });
 }
 
-export function jsonClassInfo(store: CodeStore, input: CodeToolInput<'class_info'>): Promise<unknown> {
+export function jsonClassInfo(store: CodeStore, input: CodeToolInput<'class_info'>, readSource?: (relPath: string) => string | null): Promise<unknown> {
   return guarded(store, async () => {
     const r = await resolveOneJson(store, input.name, input.path);
     if ('ambiguous' in r) return ambiguousOut(r.candidates);
     if ('miss' in r) return { symbol: null, message: r.message, ...dym(r) };
     const c = await classInfo(store, r.sym.id, input.depth, input.includeFuzzy);
     if (!c) return { symbol: null, message: `No symbol id for "${input.name}".` };
+    const patterns = await typePatterns(store, r.sym, readSource);
     const h = (nodes: typeof c.ancestors) =>
       paginate(nodes, input.limit).page.map((d) => ({ ...slim(d.symbol, { sig: 'none' }), depth: d.depth, ...fuzzyOnly(d.confidence) }));
     return {
       symbol: slim(c.seed),
+      ...(patterns.length ? { likelyPatterns: patterns } : {}),
       ancestors: h(c.ancestors),
       descendants: h(c.descendants),
       members: c.members.slice(0, input.limit).map((m) => slim(m, { file: false })),
@@ -445,7 +447,7 @@ export function jsonClassDiagram(
     }
     return {
       mermaid: renderClassDiagram(res),
-      types: res.types.map((t) => ({ id: t.id, kind: t.symbol.kind, file: t.symbol.file, line: t.symbol.startLine })),
+      types: res.types.map((t) => ({ id: t.id, kind: t.symbol.kind, file: t.symbol.file, line: t.symbol.startLine, ...(t.patterns?.length ? { likelyPatterns: t.patterns } : {}) })),
       ...(res.omitted > 0 ? { omitted: res.omitted } : {}),
     };
   });

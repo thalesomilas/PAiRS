@@ -10,6 +10,7 @@ import { fileQuerySource, ParserRegistryImpl } from '../indexer/parserRegistryIm
 import { ChangeTracker, type Scene, type Since } from './capture';
 import { digest, itemScene, MAX_PICTURE } from './rank';
 import { buildReview, OVERVIEW_FROM } from './review';
+import { MAX_BOXES } from './stage';
 import { sourceReader } from './worktrees';
 
 const AUTH = 'export function login(user: string) {\n  return user;\n}\n';
@@ -150,6 +151,21 @@ describe('scope', () => {
     expect(db.overview).toEqual([]);
     expect(buildReview(sources, 'reviewed', 'src').view.outside.total).toBe(0);
     expect(buildReview(sources, 'reviewed', 'src/d').view.items).toEqual([]);
+  });
+
+  it('draws the whole picture of many changes in one capped diagram, last in the plays', async () => {
+    const { save, tracker } = await setup();
+    await save({ ...many, 'src/db/db.ts': 'export function open() {\n  return 1;\n}\nexport class Pool {}\n' });
+    const review = buildReview([{ id: 'a', label: 'a', net: await tracker.net('session') }], 'session');
+    const v = review.view;
+    expect(v.overall).toBe('a\noverall');
+    const whole = v.plays[v.plays.length - 1]!;
+    expect(whole.id).toBe(v.overall);
+    expect(whole.beats).toHaveLength(1);
+    expect(whole.beats[0]!.stage.boxes.length).toBe(MAX_BOXES);
+    expect(whole.beats[0]!.text).toMatch(/^21 changed symbols in 21 files this session \(12 added\)\. The 12 most important of 21 are drawn\.$/);
+    expect(review.play(v.overall!)).toBe(whole);
+    expect(review.find(v.overall!)!.scene!.nodes.length).toBe(MAX_BOXES);
   });
 });
 

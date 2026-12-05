@@ -364,7 +364,7 @@ export function registerLiveView(
         } else if (mode !== 'saves') {
           const found = m.scene ? review?.find(m.scene) : undefined;
           const source = found && sources().find((s) => s.ws.root === found.source);
-          if (found && source) tryOpen(source.ws, itemScene(found.net, found.item).scene, m.key);
+          if (found && source) tryOpen(source.ws, found.scene ?? itemScene(found.net, found.item).scene, m.key);
         } else {
           const hit = recent.find((e) => e.scene.id === m.scene);
           if (hit) tryOpen(hit.ws, hit.scene, m.key);
