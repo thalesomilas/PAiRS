@@ -5,7 +5,7 @@
  */
 
 import type { Scene, SceneLink, SceneNode, Since } from './capture';
-import { digest, type Item, type Level } from './rank';
+import { digest, patternPhrase, type Item, type Level } from './rank';
 import { layout, MAX_BOXES, playItem, playScene, type PlayScene } from './stage';
 
 export interface ReviewSource {
@@ -141,7 +141,9 @@ function overallPlay(id: string, net: Scene, items: readonly Item[], since: Sinc
     .map(([w, n]) => `${n} ${w}`);
   const attention = items.filter((i) => i.level === 'attention').length;
   const more = total > keys.length ? ` The ${keys.length} most important of ${total} are drawn.` : '';
-  const text = `${total} changed symbol${total === 1 ? '' : 's'} in ${net.files.length} file${net.files.length === 1 ? '' : 's'} ${since === 'session' ? 'this session' : 'since you last looked'}${parts.length ? ` (${parts.join(', ')})` : ''}${attention ? `, ${attention} needing attention` : ''}.${more}`;
+  const shifted = scene.nodes.filter((n) => n.patterns);
+  const patterns = shifted.length ? ` Design patterns likely shifted: ${shifted.slice(0, 3).map((n) => `${n.name} (${patternPhrase(n)})`).join('; ')}.` : '';
+  const text = `${total} changed symbol${total === 1 ? '' : 's'} in ${net.files.length} file${net.files.length === 1 ? '' : 's'} ${since === 'session' ? 'this session' : 'since you last looked'}${parts.length ? ` (${parts.join(', ')})` : ''}${attention ? `, ${attention} needing attention` : ''}.${more}${patterns}`;
   play.id = id;
   play.headline = 'Whole picture';
   play.beats = [{ tone: attention ? 'warn' : 'info', title: 'Whole picture', text, focus: keys, links: scene.links.map((_, i) => i), stage: layout(scene, keys) }];

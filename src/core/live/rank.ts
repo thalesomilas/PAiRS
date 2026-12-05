@@ -48,6 +48,13 @@ function callersPhrase(count: number): string {
   return count === 1 ? '1 unchanged caller' : `${count} unchanged callers`;
 }
 
+/** "likely now a Strategy, no longer a Singleton": a hint, never a verdict. */
+export function patternPhrase(n: SceneNode): string {
+  if (!n.patterns) return '';
+  const parts = [...n.patterns.gained.map((p) => `likely now a ${p}`), ...n.patterns.lost.map((p) => `no longer looks like a ${p}`)];
+  return parts.join(', ');
+}
+
 export function digest(scene: Scene): Item[] {
   const byKey = new Map(scene.nodes.map((n) => [n.key, n]));
   const affected = new Map(scene.affected.map((a) => [a.key, a]));
@@ -59,7 +66,10 @@ export function digest(scene: Scene): Item[] {
   // Among changes of one sort, the better connected come first.
   const degree = new Map<string, number>();
   for (const l of scene.links) if (l.state !== 'context') for (const k of [l.from, l.to]) degree.set(k, (degree.get(k) ?? 0) + 1);
-  const add = (level: Level, n: SceneNode, reason: string, weight = 0, keys: string[] = [], id = `${level} ${n.key}`, title = displayName(n), modules = [moduleKeyOf(n.file)]): void => {
+  const add = (level: Level, n: SceneNode, reason0: string, weight = 0, keys: string[] = [], id = `${level} ${n.key}`, title = displayName(n), modules = [moduleKeyOf(n.file)]): void => {
+    let reason = reason0;
+    const hint = id.startsWith('module ') ? '' : patternPhrase(n);
+    if (hint) reason = `${reason}; ${hint}`;
     const bonus = level === 'structure' ? Math.min(9, degree.get(n.key) ?? 0) : 0;
     items.push({ item: { id, level, title, reason, focus: n.key, keys: [n.key, ...keys], test: isTestPath(n.file), modules }, weight: weight + bonus });
     covered.add(n.key);
