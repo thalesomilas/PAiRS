@@ -493,8 +493,10 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
     return k ? `${m} (L${k.layer}${inCycle.has(m) ? '↻' : ''} ←${k.fanIn} →${k.fanOut})` : m;
   };
 
+  const layerCount = map.metrics.length ? Math.max(...map.metrics.map((m) => m.layer)) + 1 : 0;
   const head =
-    `${map.modules.length} modules.\n` +
+    `${map.modules.length} modules, ${map.cycles.length} cycle(s), ${layerCount} dependency layer(s) ` +
+    `(tests, fixtures and scripts excluded).\n` +
     `Per module: L = dependency layer (0 = depends on nothing), ↻ = in a cycle (layer shared with it), ` +
     `← fan-in (modules depending on it), → fan-out.`;
 
@@ -519,6 +521,10 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
       foot(map.cycleCuts.length)
     : '';
 
+  const tagMods = (mods: string[]): string =>
+    mods.length > MODS_PER_LINE
+      ? `${mods.slice(0, MODS_PER_LINE).map(tag).join(', ')}, … +${mods.length - MODS_PER_LINE} more`
+      : mods.map(tag).join(', ');
   // Foundations: everyone depends on them, so a change there is the widest
   // blast radius in the repo. Bottlenecks both serve and consume heavily —
   // the modules that make layering arguments hard.
@@ -543,16 +549,22 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
     .map((m) => `  - ${m.module} (${m.files} files, cohesion ${m.cohesion!.toFixed(2)})`)
     .join('\n');
 
+  const byLayer = new Map<number, string[]>();
+  for (const m of map.metrics) byLayer.set(m.layer, [...(byLayer.get(m.layer) ?? []), m.module]);
+  const layers = byLayer.size
+    ? `\n\nLayers (0 = depends on nothing):\n` +
+      [...byLayer.entries()]
+        .sort((a, b) => b[0] - a[0])
+        .slice(0, limit)
+        .map(([l, mods]) => `  L${l} (${mods.length}): ${tagMods(mods.sort())}`)
+        .join('\n') +
+      foot(byLayer.size)
+    : '';
+
   return (
     head +
     cycles +
-    `\n\nModules (by layer):\n  ` +
-    [...map.metrics]
-      .sort((x, y) => x.layer - y.layer || x.module.localeCompare(y.module))
-      .slice(0, limit)
-      .map((m) => tag(m.module))
-      .join(', ') +
-    foot(map.metrics.length) +
+    layers +
     (foundations ? `\n\nMost depended-on (widest blast radius):\n${foundations}` : '') +
     (bottlenecks ? `\n\nBottlenecks (serve and consume heavily — hardest to layer):\n${bottlenecks}` : '') +
     (scattered ? `\n\nLow cohesion (files barely reference each other — may not be one module):\n${scattered}` : '')

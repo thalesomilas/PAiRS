@@ -171,7 +171,7 @@ describe('tool executors', () => {
 
   it('module_map renders modules by layer', async () => {
     const out = await x.module_map({ limit: 20, resolution: 1 });
-    expect(out).toMatch(/Modules \(by layer\)/);
+    expect(out).toMatch(/Layers \(0 = depends on nothing\)/);
   });
 });
 

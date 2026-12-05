@@ -262,13 +262,15 @@ function renderStats(map: ModuleMap): string {
   const layoutPct = (map.layoutDrift * 100).toFixed(0);
   const cycleModules = map.cycles.reduce((s, c) => s + c.length, 0);
   const cycles = map.cycles.length;
+  const layerCount = map.metrics.length ? Math.max(...map.metrics.map((m) => m.layer)) + 1 : 0;
   return (
-    `<span class="chip${map.driftRatio > 0.3 ? ' warn' : ''}" title="Share of dependency weight that crosses a detected subsystem boundary.">drift ${pct}%</span>` +
-    `<span class="chip" title="Adjusted Rand Index between the detected subsystems and the folder layout. 100% = the folders are the architecture.">layout agreement ${layoutPct}%</span>` +
     `<span class="chip${cycles ? ' cyc' : ''}" title="Strongly-connected groups of modules — no layering can be valid while these exist.">${cycles} cycle(s)${cycles ? ` over ${cycleModules} modules` : ''}</span>` +
     (cycles
       ? `<span class="chip cyc" title="${esc(map.cycleCuts.map((e) => `${e.from} → ${e.to} (×${e.weight})`).join(', '))}">${map.cycleCuts.length} edge(s) to cut</span>`
-      : '')
+      : '') +
+    `<span class="chip" title="Dependency layers: 0 depends on nothing. Cycles share one layer.">${layerCount} layer(s)</span>` +
+    `<span class="chip${map.driftRatio > 0.3 ? ' warn' : ''}" title="Share of dependency weight that crosses a detected subsystem boundary (clustering is secondary to cycles and layers).">drift ${pct}%</span>` +
+    `<span class="chip" title="Adjusted Rand Index between the detected subsystems and the folder layout. 100% = the folders are the architecture.">layout agreement ${layoutPct}%</span>`
   );
 }
 

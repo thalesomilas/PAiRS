@@ -26,6 +26,7 @@
  */
 
 import type { CodeStore } from '../../store/graph/codeStore';
+import { isTestPath } from '../indexer/types';
 
 export interface ModuleCluster {
   id: number;
@@ -126,6 +127,16 @@ export interface ModuleMap {
   cycleCuts: Array<{ from: string; to: string; weight: number }>;
 }
 
+/**
+ * Files that are not architecture: test/fixture/script directories at any
+ * depth and `*.test.*` / `*.spec.*` style files (via the shared test-path
+ * predicate). They are dropped from the module graph, sizes and neighbours.
+ */
+const NON_MODULE_DIR_RE = /(^|\/)(tests?|__tests__|fixtures?|scripts)\//;
+export function isNonModuleFile(file: string): boolean {
+  return NON_MODULE_DIR_RE.test(file) || isTestPath(file);
+}
+
 const SCAFFOLD_SEGMENTS = new Set(['src', 'crates', 'packages', 'libs', 'apps', 'lib']);
 
 /**
@@ -170,6 +181,7 @@ export async function moduleMap(store: CodeStore, opts: ModuleMapOptions = {}): 
   const moduleSet = new Set<string>();
   const internal = new Map<string, number>();
   for (const r of rows) {
+    if (isNonModuleFile(String(r.af)) || isNonModuleFile(String(r.bf))) continue;
     const from = moduleKeyOf(String(r.af), opts);
     const to = moduleKeyOf(String(r.bf), opts);
     const n = Number(r.n);
@@ -251,6 +263,7 @@ export async function moduleNeighbours(
   const out = new Map<string, number>(); // dep key -> weight
   const inn = new Map<string, number>();
   for (const r of rows) {
+    if (isNonModuleFile(String(r.af)) || isNonModuleFile(String(r.bf))) continue;
     const from = moduleKeyOf(String(r.af), opts);
     const to = moduleKeyOf(String(r.bf), opts);
     if (from === to) continue;
@@ -293,7 +306,7 @@ async function moduleFacts(
     return facts;
   }
   for (const r of rows) {
-    if (typeof r.f !== 'string') continue; // defensive: unexpected row shape → no sizes, not garbage
+    if (typeof r.f !== 'string' || isNonModuleFile(r.f)) continue; // defensive: unexpected row shape → no sizes, not garbage
     const cur = factsFor(moduleKeyOf(r.f, opts));
     cur.files += 1;
     cur.symbols += Number(r.n) || 0;
