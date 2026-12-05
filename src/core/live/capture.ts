@@ -11,6 +11,7 @@ import * as crypto from 'node:crypto';
 import type { CodeStore } from '../../store/graph/codeStore';
 import { isTestPath, type EdgeKind, type SymbolKind } from '../indexer/types';
 import { moduleKeyOf } from '../analyze/moduleMap';
+import { typePatterns } from '../analyze/classDiagram';
 
 export type ReadSource = (file: string) => string | null;
 export type ChangeState = 'added' | 'removed' | 'changed' | 'renamed' | 'context';
@@ -30,6 +31,8 @@ export interface SceneNode {
   doc?: string;
   /** Visible outside its file, where the language says so. */
   exported?: boolean;
+  /** Likely design patterns a type gained or lost against the baseline (a hint, not a verdict). */
+  patterns?: { gained: string[]; lost: string[] };
 }
 
 export interface SceneLink {
@@ -118,9 +121,15 @@ const MAX_CALLERS_NAMED = 6;
 interface Mark {
   files: Map<string, FileSnapshot>;
   links: Map<string, Link>;
+  /** Pattern names of types at the baseline; a type missing here was not judged. */
+  patterns: Map<string, string[]>;
 }
 
-const newMark = (): Mark => ({ files: new Map(), links: new Map() });
+const newMark = (): Mark => ({ files: new Map(), links: new Map(), patterns: new Map() });
+const copyMark = (m: Mark): Mark => ({ files: new Map(m.files), links: new Map(m.links), patterns: new Map(m.patterns) });
+/** Types judged per burst and per net view, so a huge refactor stays cheap. */
+const PATTERN_CAP = 10;
+const PATTERN_KINDS = new Set<string>(['class', 'interface', 'struct', 'trait']);
 
 function remember(mark: Mark, file: string, snap: FileSnapshot, links: readonly Link[]): void {
   if (mark.files.has(file)) return;
@@ -181,6 +190,7 @@ export class ChangeTracker {
   private sessionEnded = false;
   private chain: Promise<unknown> = Promise.resolve();
   private seq = 0;
+  private patternBudget = PATTERN_CAP;
 
   constructor(
     private readonly store: CodeStore,
@@ -216,7 +226,21 @@ export class ChangeTracker {
         const known = this.bodies.get(file);
         for (const [k, s] of snap.symbols) s.hash = known?.get(k);
         const links = await this.links(file);
-        for (const mark of [this.burst, this.marks.reviewed, this.marks.session]) remember(mark, file, snap, links);
+        const marks = [this.burst, this.marks.reviewed, this.marks.session];
+        // Judged before the change lands; only for types, and only a few per burst.
+        const pats = new Map<string, string[]>();
+        if (marks.some((m) => !m.files.has(file))) {
+          for (const sym of snap.symbols.values()) {
+            if (!PATTERN_KINDS.has(sym.kind) || this.patternBudget <= 0) continue;
+            this.patternBudget--;
+            const names = await this.patternsOf(sym.file, sym.kind, sym.qualified);
+            if (names) pats.set(sym.key, names);
+          }
+        }
+        for (const mark of marks) {
+          if (!mark.files.has(file)) for (const [k, v] of pats) mark.patterns.set(k, v);
+          remember(mark, file, snap, links);
+        }
       }
     });
   }
@@ -226,6 +250,7 @@ export class ChangeTracker {
     return this.serial(async () => {
       const base = this.burst;
       this.burst = newMark();
+      this.patternBudget = PATTERN_CAP;
       const diff = await this.compare(base, (file, now) => this.bodies.set(file, this.hashes(file, now)).get(file)!);
       // A half-written file keeps its old baseline for the next burst.
       for (const file of diff.writing) {
@@ -248,9 +273,64 @@ export class ChangeTracker {
       const diff = await this.compare(this.marks[since], (file) => this.bodies.get(file) ?? new Map());
       const scene = buildScene(diff, NET_LIMITS);
       if (scene.nodes.length === 0 && scene.links.length === 0 && diff.writing.length === 0) return null;
+      await this.annotatePatterns(scene.nodes, this.marks[since]);
       const modules = await this.newModuleDependencies(scene.links, scene.nodes);
       return { v: 1, id: `net-${since}`, at: this.now(), files: diff.files, writing: diff.writing, modules, ...scene };
     });
+  }
+
+  /** Likely pattern names of one stored type, or null if it is not there. */
+  private async patternsOf(file: string, kind: string, qualified: string): Promise<string[] | null> {
+    const row = (await this.store.query(`SELECT id FROM Symbol WHERE file = ? AND kind = ? AND qualified = ? LIMIT 1`, { a: file, b: kind, c: qualified }))[0];
+    const sym = row ? await this.store.get(Number(row.id)) : null;
+    if (!sym) return null;
+    return (await typePatterns(this.store, sym, this.read)).map((h) => h.pattern);
+  }
+
+  /**
+   * Sets `patterns` on the (few) types whose pattern set differs from the
+   * baseline. A type is judged when it is in the scene or when one of its
+   * members changed (a class's own body hash leaves its members out); the
+   * latter are added to the scene as changed.
+   */
+  private async annotatePatterns(nodes: SceneNode[], base: Mark): Promise<void> {
+    const byKey = new Map(nodes.map((n) => [n.key, n]));
+    const todo: SceneNode[] = [];
+    const queued = new Set<string>();
+    const queue = (n: SceneNode): void => {
+      if (queued.has(n.key)) return;
+      queued.add(n.key);
+      todo.push(n);
+    };
+    for (const n of nodes) if (PATTERN_KINDS.has(n.kind) && n.state !== 'removed' && n.state !== 'renamed') queue(n);
+    for (const n of [...nodes]) {
+      if (n.state === 'context' || PATTERN_KINDS.has(n.kind)) continue;
+      const parent = n.qualified.replace(/(\.|::)[^.:]+$/, '');
+      if (parent === n.qualified) continue;
+      for (const kind of PATTERN_KINDS) {
+        const key = symKey(kind, n.file, parent);
+        if (byKey.has(key)) queue(byKey.get(key)!);
+        else if (base.patterns.has(key)) queue({ key, name: parent.split(/\.|::/).pop()!, qualified: parent, kind: kind as SymbolKind, file: n.file, line: 0, state: 'changed' });
+      }
+    }
+    let left = PATTERN_CAP;
+    for (const n of todo) {
+      if (left <= 0) break;
+      const before = n.state === 'added' ? [] : base.patterns.get(n.key);
+      if (!before) continue;
+      left--;
+      const now = await this.patternsOf(n.file, n.kind, n.qualified);
+      if (!now) continue;
+      const gained = now.filter((p) => !before.includes(p));
+      const lost = before.filter((p) => !now.includes(p));
+      if (!gained.length && !lost.length) continue;
+      n.patterns = { gained, lost };
+      if (n.state === 'context') n.state = 'changed';
+      if (!byKey.has(n.key)) {
+        if (n.line === 0) n.line = Number((await this.store.query(`SELECT startLine FROM Symbol WHERE file = ? AND kind = ? AND qualified = ? LIMIT 1`, { a: n.file, b: n.kind, c: n.qualified }))[0]?.startLine ?? 1);
+        nodes.push(n);
+      }
+    }
   }
 
   /** An agent session closed: marking it reviewed also starts the session baseline again. */
@@ -263,11 +343,11 @@ export class ChangeTracker {
     return this.serial(async () => {
       // An agent session that was closed is reviewed with it: the next one starts from here.
       if (this.sessionEnded) {
-        this.marks.session = { files: new Map(this.burst.files), links: new Map(this.burst.links) };
+        this.marks.session = copyMark(this.burst);
         this.sessionEnded = false;
       }
       // Changes of a burst that is still open have not been shown yet.
-      this.marks.reviewed = { files: new Map(this.burst.files), links: new Map(this.burst.links) };
+      this.marks.reviewed = copyMark(this.burst);
     });
   }
 
