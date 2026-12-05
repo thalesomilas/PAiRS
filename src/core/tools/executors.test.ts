@@ -702,7 +702,7 @@ describe('misses: path resolution, did-you-mean, caller grouping', () => {
 describe('tool descriptions stay short', () => {
   it('are shipped with every request, so keep the total small', () => {
     const chars = Object.values(codeToolSchemas).reduce((n, t) => n + t.description.length, 0);
-    expect(chars).toBeLessThan(2600);
+    expect(chars).toBeLessThan(2900);
     // Lowered defaults keep default answers bounded.
     expect(codeToolSchemas.impact.input.parse({ name: 'x' }).limit).toBe(25);
     expect(codeToolSchemas.who_calls.input.parse({ name: 'x' }).limit).toBe(20);

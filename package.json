@@ -295,6 +295,8 @@
               "hierarchy",
               "class_diagram",
               "who_calls",
+              "call_path",
+              "class_info",
               "file_deps",
               "module_map",
               "analyze",
@@ -726,6 +728,104 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Workspace folder name when several are open; default first."
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "pairs_call_path",
+        "displayName": "PAiRS: call path / callers tree",
+        "toolReferenceName": "pairsCallPath",
+        "modelDescription": "Compact call tree: callers of `name` up to `depth` levels; with `from`, shortest call paths entry -> `name`. ~ = fuzzy.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Target function/method (bare or qualified)."
+            },
+            "path": {
+              "type": "string",
+              "description": "Prefer the symbol defined in this file (path or suffix)."
+            },
+            "from": {
+              "type": "string",
+              "description": "Entry symbol: list call paths from it to `name`. Omit for the callers tree."
+            },
+            "fromPath": {
+              "type": "string",
+              "description": "Prefer the `from` symbol defined in this file (path or suffix)."
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "Levels (callers tree) or max hops (paths)."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "Max tree nodes / paths."
+            },
+            "includeFuzzy": {
+              "type": "boolean",
+              "description": "Include name-match (unverified) edges."
+            },
+            "includeTests": {
+              "type": "boolean",
+              "description": "Include edges from test files."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Workspace folder name when several are open; default first."
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "pairs_class_info",
+        "displayName": "PAiRS: class info (hierarchy, members, users)",
+        "toolReferenceName": "pairsClassInfo",
+        "modelDescription": "A type in one call: bases, subtypes, members, users (by file). Use before changing a class/interface.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Bare or qualified class/interface/struct/trait name."
+            },
+            "path": {
+              "type": "string",
+              "description": "Prefer the symbol defined in this file (path or suffix)."
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "Hops for ancestors/subtypes."
+            },
+            "includeFuzzy": {
+              "type": "boolean",
+              "description": "Include name-match (unverified) edges."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Max rows per section."
             },
             "workspaceFolder": {
               "type": "string",

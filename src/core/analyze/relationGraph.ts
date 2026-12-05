@@ -68,6 +68,20 @@ export interface RelGraph {
   outHidden?: number;
   /** The total node cap was reached. */
   truncated?: true;
+  /** Enclosing type of a member and what it extends/implements (class context for a method/field). */
+  owner?: RelOwner;
+}
+
+export interface RelOwner {
+  id: number;
+  name: string;
+  qualified?: string;
+  kind: SymbolKind;
+  file: string;
+  line: number;
+  bases: { id: number; name: string; kind: SymbolKind; rel: 'extends' | 'implements'; fuzzy?: true }[];
+  /** Direct bases beyond the cap. */
+  moreBases?: number;
 }
 
 export interface RelOptions {
@@ -369,7 +383,32 @@ export async function relationGraph(store: CodeStore, sym: SymbolRecord, opts: R
   if (inHidden) g.inHidden = inHidden;
   if (outHidden) g.outHidden = outHidden;
   if (left.truncated || right.truncated) g.truncated = true;
+  const owner = await ownerOf(store, sym, opts.includeFuzzy ?? false);
+  if (owner) g.owner = owner;
   return g;
+}
+
+const OWNER_BASES = 6;
+
+/** The enclosing type of a member, with its direct bases: two cheap indexed lookups, only for members. */
+async function ownerOf(store: CodeStore, sym: SymbolRecord, includeFuzzy: boolean): Promise<RelOwner | undefined> {
+  if (sym.parentId == null || TYPE.has(sym.kind)) return undefined;
+  const parent = await store.get(sym.parentId);
+  if (!parent || !TYPE.has(parent.kind)) return undefined;
+  const edges = kept(await store.edgesFrom([parent.id], ['EXTENDS', 'IMPLEMENTS']), includeFuzzy).filter((e) => e.toId !== parent.id);
+  const syms = await store.getMany([...new Set(edges.map((e) => e.toId))]);
+  const seen = new Set<number>();
+  const bases: RelOwner['bases'] = [];
+  for (const e of edges) {
+    const b = syms.get(e.toId);
+    if (!b || seen.has(b.id)) continue;
+    seen.add(b.id);
+    bases.push({ id: b.id, name: b.name, kind: b.kind, rel: e.kind === 'IMPLEMENTS' ? 'implements' : 'extends', ...(e.confidence !== 'resolved' ? { fuzzy: true as const } : {}) });
+  }
+  const o: RelOwner = { id: parent.id, name: parent.name, kind: parent.kind, file: parent.file, line: parent.startLine, bases: bases.slice(0, OWNER_BASES) };
+  if (parent.qualified && parent.qualified !== parent.name) o.qualified = parent.qualified;
+  if (bases.length > OWNER_BASES) o.moreBases = bases.length - OWNER_BASES;
+  return o;
 }
 
 /**

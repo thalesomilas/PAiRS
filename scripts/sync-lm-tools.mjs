@@ -26,6 +26,8 @@ const DISPLAY = {
   hierarchy: { name: 'pairs_hierarchy', displayName: 'PAiRS: inheritance hierarchy', toolReferenceName: 'pairsHierarchy' },
   class_diagram: { name: 'pairs_class_diagram', displayName: 'PAiRS: class diagram (Mermaid)', toolReferenceName: 'pairsClassDiagram' },
   who_calls: { name: 'pairs_who_calls', displayName: 'PAiRS: call graph (callers/callees)', toolReferenceName: 'pairsWhoCalls' },
+  call_path: { name: 'pairs_call_path', displayName: 'PAiRS: call path / callers tree', toolReferenceName: 'pairsCallPath' },
+  class_info: { name: 'pairs_class_info', displayName: 'PAiRS: class info (hierarchy, members, users)', toolReferenceName: 'pairsClassInfo' },
   file_deps: { name: 'pairs_file_deps', displayName: 'PAiRS: file dependencies', toolReferenceName: 'pairsFileDeps' },
   module_map: { name: 'pairs_module_map', displayName: 'PAiRS: module map (subsystems)', toolReferenceName: 'pairsModuleMap' },
   analyze: { name: 'pairs_analyze', displayName: 'PAiRS: analyze (dead code, cycles, hotspots)', toolReferenceName: 'pairsAnalyze' },

@@ -25,6 +25,8 @@ description: Code-graph queries (definitions, callers, impact, outlines) via the
 | Before editing or deleting X | `pairs impact X [--depth N] [--kinds CALLS]` |
 | Reviewing a change | `pairs diff_impact [--rev main...HEAD] [--staged]` |
 | Base types / subclasses | `pairs hierarchy T` |
+| Call chain / path | `pairs call_path X [--depth N]` (callers tree) or `pairs call_path X --from Entry` (entry to X paths) |
+| Class in one call | `pairs class_info T` (bases, subtypes, members, users) |
 | Class diagram (Mermaid) | `pairs class_diagram [Type] [--path dir]` |
 | Importers of a file | `pairs file_deps path [importers\|imports]` |
 | Broad context, one call | `pairs context_pack X` or `--path file` |
