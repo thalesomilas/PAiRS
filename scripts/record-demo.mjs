@@ -1,11 +1,13 @@
-// Films assets/live-changes.gif: a real VS Code on a virtual X display, driven
-// by demo/drive.js. Linux only; needs Xvfb and ffmpeg. `npm run record-demo`.
+// Films a README GIF: a real VS Code on a virtual X display, driven by
+// demo/<scene>.js on the demo/project.js shop. Linux only; needs Xvfb, ffmpeg
+// and python3. `npm run record-demo -- live|map|patterns`.
 import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
 import { execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pairs-demo-'));
@@ -14,15 +16,11 @@ const DISPLAY = ':93';
 const SIZE = '1280x720';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const files = {
-  'src/store.ts': '/** Keeps values in memory. */\nexport class BaseStore {\n  save(): void {}\n}\n',
-  'src/auth.ts': 'export function checkPassword(password: string): boolean {\n  return password.length > 7;\n}\n\nexport function login(password: string): string {\n  return checkPassword(password) ? password : \'\';\n}\n',
-  'src/api.ts': "import { login } from './auth';\n\nexport function handleRequest(body: string): string {\n  return login(body);\n}\n",
-};
-for (const [rel, text] of Object.entries(files)) {
-  fs.mkdirSync(path.dirname(dir('workspace', rel)), { recursive: true });
-  fs.writeFileSync(dir('workspace', rel), text);
-}
+const require = createRequire(import.meta.url);
+const scene = process.argv[2] ?? 'live';
+const GIF = { live: 'live-changes.gif', map: 'project-map.gif', patterns: 'patterns.gif' }[scene];
+if (!GIF) throw new Error(`scene must be live, map or patterns (got ${scene})`);
+require('./demo/project.js').create(dir('workspace'));
 fs.mkdirSync(dir('home'));
 fs.mkdirSync(dir('user-data', 'User'), { recursive: true });
 fs.writeFileSync(
@@ -47,6 +45,8 @@ fs.writeFileSync(
     'update.mode': 'none',
     'git.enabled': false,
     'pairs.relations.enabled': false,
+    'pairs.liveView.agentIdleSeconds': 8,
+    'terminal.integrated.fontSize': 14,
   })
 );
 
@@ -67,13 +67,13 @@ try {
   await runTests({
     vscodeExecutablePath,
     extensionDevelopmentPath: repo,
-    extensionTestsPath: path.join(repo, 'scripts/demo/drive.js'),
+    extensionTestsPath: path.join(repo, `scripts/demo/${scene}.js`),
     // An empty WAYLAND_DISPLAY keeps the window off a real Wayland desktop.
-    extensionTestsEnv: { DISPLAY, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', HOME: dir('home'), PAIRS_DEMO_DIR: scratch },
+    extensionTestsEnv: { DISPLAY, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', HOME: dir('home'), PAIRS_DEMO_DIR: scratch, PAIRS_CLI: path.join(repo, 'dist/cli.js'), PAIRS_DEMO_PLAN: process.env.PAIRS_DEMO_PLAN ?? '' },
     launchArgs: [dir('workspace'), '--ozone-platform=x11', '--disable-gpu', '--disable-extensions', `--user-data-dir=${dir('user-data')}`, '--window-position=0,0', `--window-size=${SIZE.replace('x', ',')}`],
   });
   await watch;
-  const gif = path.join(repo, 'assets/live-changes.gif');
+  const gif = path.join(repo, 'assets', GIF);
   execFileSync('ffmpeg', ['-y', '-i', film, '-vf', 'fps=8,scale=1000:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle', gif], { stdio: 'ignore' });
   console.log(`${gif} (${Math.round(fs.statSync(gif).size / 1024)} KB), frames kept in ${film}`);
 } finally {

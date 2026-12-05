@@ -5,22 +5,77 @@
 [![CI](https://github.com/thalesomilas/PAiRS/actions/workflows/pairs-ci.yml/badge.svg)](https://github.com/thalesomilas/PAiRS/actions/workflows/pairs-ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Derived code-graph index for AI coding agents.**
+**A code graph for people who review what AI writes, and for the agents that write it.**
 
-> **If you cannot catch the speed of AI, then maybe you are looking at the wrong place.**
-> **If you do not see what AI is doing, you are probably using the wrong view.**
+> **If you cannot catch the speed of AI, you are at the right place.**
+> **If you do not see what AI is doing, you were probably using the wrong view.**
 
-An assistant can write code faster than you can read a diff. **Live Changes** shows what happened to the *structure* of the program since you last looked, putting first what may now be broken (who to check, new dependencies between modules), in plain sentences, using no model tokens.
-
-![PAiRS Live Changes beside the editor: a new class is listed as a structural change with nothing needing attention; then a changed signature with an unchanged caller is flagged and played as a diagram with captions](assets/live-changes.gif)
-
-Recorded in a real VS Code window. The typing is a script imitating a coding assistant (no model was involved); everything PAiRS shows is its real output. Open it with **PAiRS: Open Live Changes**; [details](#live-changes-caller-counts-and-diagrams).
-
-PAiRS parses your workspace into a queryable code graph (symbols, calls, imports, type hierarchy). It ships as a VS Code extension and a standalone `pairs` CLI that share the same index, so navigation and refactoring-safety checks all see the same graph.
+PAiRS parses your workspace into a queryable code graph (symbols, calls, imports, type hierarchy) and turns it into views that answer a reviewer's questions: *what did the assistant just change, where is this project fragile, and what is this class really?* Everything runs locally, from the graph, with no model tokens. The same graph is served to Copilot, Claude Code and any MCP client, so the agent and you look at one picture.
 
 Supported languages: C, C++, Python, JavaScript, TypeScript, Java, Go, Ruby, Dart, Rust, CSS, HTML, GDScript.
 
-**The one thing neither Copilot's built-in graph nor most agent code-search tools do: PAiRS can write.** `rename_symbol` renames a symbol and every reference site the graph can verify — callers, readers, writers, implementers — in one atomic pass, and aborts untouched (no partial edit) if any site can't be matched safely. Every edge it walks carries a confidence label (`resolved` / `fuzzy` / `unresolved`), so a rename backed only by name-matched guesses is refused unless you explicitly opt in with `includeFuzzy`. Read-only graph queries tell an agent what's true; `rename_symbol` is the one PAiRS command that changes what's true, with the graph itself as the safety check.
+All GIFs below are filmed in a real VS Code window on a small demo shop. The edits and clicks are scripted (no model was involved); everything PAiRS shows is its real output.
+
+## Highlights
+
+### 1. Live Changes: follow an assistant's work as structure, not as diffs
+
+![Live Changes beside the editor while an assistant edits a shop: OrderStore gets a getInstance method, a refunds module is added and checkout switches to the singleton. Each save plays as a small diagram with a sentence; a new dependency between modules is flagged as needing attention; when the edits stop, the Whole picture sums up 15 changed symbols and notes that OrderStore is now likely a Singleton and RefundService a Strategy](assets/live-changes.gif)
+
+An assistant writes code faster than you can read a diff. **PAiRS: Open Live Changes** shows what happened to the *structure* of the program since you last looked:
+
+- **What may be broken comes first.** A function whose signature changed while its callers did not, a removed function that is still called, a new dependency between modules, changed inheritance. Each is one plain sentence; click it to jump there.
+- **Every save plays as it happens.** New types and functions, new or dropped calls, renames and removals are drawn as a small diagram with a caption, and listed in the PAiRS panel.
+- **The whole picture when the work stops.** When the agent goes quiet, the panel turns to one diagram of the session's twelve most important changes and a summary: how many symbols changed, how many need attention, and which **design patterns likely shifted** ("OrderStore likely now a Singleton").
+- **It is the net result.** Code that was added and removed again does not show. **Mark reviewed** starts again.
+- **Agent-aware.** Edits by Copilot agent mode, Claude Code, Cursor or Cline open the panel on their session; your own typing stays quiet. **Git worktrees** of the repository (one per agent, say) are watched too.
+- **Replayable.** Recording is off by default; *PAiRS: Start Recording Changes* keeps names, signatures and paths (never function bodies) in `.pairs/recordings/` for *Replay Recording…*.
+
+The ranking follows fixed rules, not an understanding of the code: a flipped condition counts as a detail. [How it decides](docs/LIVE_VIEW.md#9-what-to-look-at-net-view-ranking-sources).
+
+### 2. Project map: where the project is fragile, at a glance
+
+![The PAiRS module map of the shop: two subsystems with a cycle between src/billing and src/store. Colour by risk turns src/billing red; clicking it opens a card with risk 100, high churn, 0% tested, in a cycle, its hotspot files and three anti-patterns. Then colour by churn, tests and anti-patterns, and src/store's card](assets/project-map.gif)
+
+**PAiRS: Show Module Map** draws the modules as columns ordered by dependency layer, grouped into detected subsystems, with cycles (amber), drift across subsystem boundaries (red) and the edges to cut to break a cycle. **Colour by** paints the same map with what the graph alone cannot tell:
+
+| Colour by | From | Tells you |
+|---|---|---|
+| **risk** | all of the below | where a change is most likely to hurt |
+| **churn** | git history, last 90 days | what keeps changing |
+| **tests** | the graph | share of exported functions a test calls |
+| **anti-patterns** | the graph | god classes, long methods, cycles… per module |
+
+Click a module for its card: risk score and why, size, fan-in/out, test share, churn, hotspot files and anti-patterns. The same ranking is a command for agents and CI:
+
+```
+$ pairs analyze --kind risk
+- src/billing [risk 100] 2f/49s, in 2/out 1, 0% tested, 14c/258l, 3 AP — high churn, 0% tested, in cycle; hot: src/billing/orderManager.ts
+- src/store [risk 55] … — in cycle, fan-in 2
+Cycle: src/billing <-> src/store
+Layer violations (cut to break cycles): src/billing -> src/store
+```
+
+Git history is read only in a trusted workspace and cached per commit in `.pairs/churn.json`; without it, risk ranks on the rest.
+
+### 3. Design patterns and anti-patterns
+
+![A class diagram of src/billing exported from the editor: OrderManager is tagged God class and Type cycle, PriceCalculator is tagged Strategy. Then a terminal: pairs class_info PriceCalculator ends with likely patterns: Strategy, delegates to a swappable PricingRule; pairs analyze --kind anti_patterns lists God class OrderManager, Long method sumLines and a type cycle, each with its numbers](assets/patterns.gif)
+
+PAiRS reads design intent from the structure it already has (members, inheritance, has-a relations):
+
+- **Likely patterns:** Singleton, Builder, Factory, Strategy, Decorator, Proxy, Composite, Observer, Adapter, each with its evidence ("delegates to a swappable PricingRule").
+- **Anti-patterns:** god class, long method, long parameter list, type cycles, deep inheritance, hub files, and the more heuristic feature envy, data class and refused bequest. Each comes with numbers against a threshold, most severe first.
+
+They show where you already look: as stereotypes in **PAiRS: Export Diagram** class diagrams (Mermaid), in `class_info` and `class_diagram`, in `analyze --kind anti_patterns`, in the project map, and in Live Changes when an edit shifts a pattern. Both are structural hints and are labelled "likely", like fuzzy edges.
+
+### 4. Safe, atomic rename
+
+**The one thing most agent code-search tools do not do: PAiRS can write.** `rename_symbol` renames a symbol and every reference site the graph can verify (callers, readers, writers, implementers) in one pass, and aborts untouched if any site can't be matched safely. Every edge carries a confidence label (`resolved` / `fuzzy` / `unresolved`), so a rename backed only by name-matched guesses is refused unless you opt in with `includeFuzzy`.
+
+### 5. One graph for every agent
+
+The same tools (§4) are Copilot agent-mode tools, a Claude Code skill, an MCP server for Cursor, Codex, Gemini CLI and others, and `pairs` CLI commands. `brief` orients an agent in one call; `impact` and `diff_impact` give the blast radius of a change; `context_pack` replaces four lookups with one. Answers are compact prose by default, so they cost few tokens.
 
 ---
 
@@ -72,7 +127,9 @@ The GIF walks the features on a small demo project (`src/catalog`, `src/cart`, `
 | **PAiRS: Re-index Workspace** | Incremental re-index (also runs automatically on activation and on every file save/create/delete). |
 | **PAiRS: Rebuild Index From Scratch** | Drops the SQLite store and reparses everything. Use this if the index looks stale or corrupted — a plain re-index short-circuits unchanged files and can't recover from a broken store. |
 | **PAiRS: Find Symbol** | Quick-pick search by symbol name (bare or qualified, e.g. `login` or `AuthService::login`); jumps to its definition. |
-| **PAiRS: Show Module Map** | Opens a webview visualizing detected subsystems (as columns, ordered by dependency layer), cross-module dependency edges, cycles (amber), and drift — dependencies that cross a subsystem boundary the folder layout implies (red). Click/Enter a node to reveal it in the Explorer. |
+| **PAiRS: Show Module Map** | The project map ([Highlights §2](#2-project-map-where-the-project-is-fragile-at-a-glance)): subsystems, layers, cycles and drift, coloured by risk, churn, tests or anti-patterns; click a module for its card, Enter to reveal it. |
+| **PAiRS: Open Live Changes** | Structural changes since you last looked ([Highlights §1](#1-live-changes-follow-an-assistants-work-as-structure-not-as-diffs)). |
+| **PAiRS: Export Diagram** | Class diagram, call graph or module map as Mermaid, in a new document. |
 
 ### Hover insight
 
@@ -119,12 +176,9 @@ On activation, PAiRS installs a Claude Code skill (`SKILL.md`) so Claude Code dr
 
 ### Live Changes, caller counts and diagrams
 
-- **PAiRS: Open Live Changes** shows what has changed in the structure of the code *since you last looked*, as a net result (what was added and removed again does not show). What may now be broken (changed or removed functions that unchanged code still calls, new dependencies between modules, changed inheritance) plays first; other structural changes and details are counted and open on request. **Mark reviewed** starts again. *Every save* plays each change as it happens: new types and functions, new or dropped calls and inheritance, renames, removals and who may be affected; these sentences are also listed in the PAiRS panel.
-- **Git worktrees** of the repository (for example one per agent) are watched too, without adding them to the window: pick one, or see all with each change labelled. This needs a trusted workspace and starts when the panel is first opened (`pairs.liveView.worktrees`, `pairs.liveView.maxWorktrees`).
-- The ranking follows fixed rules, not an understanding of the code: a flipped condition counts as a detail. [How it decides](docs/LIVE_VIEW.md#9-what-to-look-at-net-view-ranking-sources).
-- Recording is **off by default**. Use *PAiRS: Start Recording Changes* (or `pairs.liveView.record`) and *PAiRS: Replay Recording…*. Recordings stay in `.pairs/recordings/`; they hold names, signatures, paths and first comment sentences, but no function bodies.
+- **PAiRS: Open Live Changes**: see [Highlights §1](#1-live-changes-follow-an-assistants-work-as-structure-not-as-diffs). Worktree watching needs a trusted workspace and starts when the panel is first opened (`pairs.liveView.worktrees`, `pairs.liveView.maxWorktrees`); a session closes after `pairs.liveView.agentIdleSeconds` of quiet.
 - Declarations show how many callers and subtypes they have; click to list them (`pairs.codeLens.enabled`).
-- **PAiRS: Export Diagram** writes a class diagram, call graph or module map as Mermaid.
+- **PAiRS: Export Diagram** writes a class diagram (with likely patterns and anti-patterns as stereotypes), call graph or module map as Mermaid.
 
 ### MCP server (Claude Code, Cursor, Codex, Gemini CLI, etc.)
 
@@ -194,10 +248,11 @@ These are the same operations, exposed as VS Code Language Model Tools (Copilot,
 | `hierarchy` | Type ancestors (extends/implements) and descendants. |
 | `who_calls` | Direct callers or callees, one hop. |
 | `call_path` | Compact call structure: callers of a symbol up to `depth` levels as an indented tree (a file path only where it changes, `~` = fuzzy, `^` = already listed), or with `from` the shortest entry-to-target call paths. CLI: `pairs call_path X [--from Entry] [--depth N]`. |
-| `class_info` | A type in one call: ancestors, subtypes, members, and users (references to the type and calls/reads of its members), grouped by file. CLI: `pairs class_info T`. |
+| `class_info` | A type in one call: ancestors, subtypes, members, users (grouped by file), likely design patterns and anti-patterns. CLI: `pairs class_info T`. |
 | `file_deps` | File-level importers or imports, optionally transitive. |
 | `module_map` | Subsystems, cycles, layers, fan-in/fan-out, and drift; pass a `boundary` to see exactly what one module uses from another. |
-| `analyze` | Workspace-wide: `dead_code`, `fan_out`, `cycles`, `test_gap`, `anti_patterns` (god class, long method/params, type cycles, deep inheritance, hubs, likely feature envy/data class/refused bequest; thresholds: `DEFAULT_THRESHOLDS` in `antiPatterns.ts`). |
+| `analyze` | Workspace-wide: `dead_code`, `fan_out`, `cycles`, `test_gap`, `anti_patterns` (god class, long method/params, type cycles, deep inheritance, hubs, likely feature envy/data class/refused bequest; thresholds: `DEFAULT_THRESHOLDS` in `antiPatterns.ts`), `risk` (modules ranked by git churn, test share, cycles, fan-in and anti-patterns, with the reasons). |
+| `class_diagram` | Types of a file, folder or around one type as a Mermaid class diagram, with likely design patterns and anti-patterns as stereotypes. |
 | **`rename_symbol`** | **The headline feature.** Renames a symbol and every reference site the graph can verify — callers, readers, writers, implementers — in one atomic pass. Aborts untouched if any site can't be matched safely, or if the new name is already declared in the same file/impl block — re-index and retry, or pick another name. A fuzzy (name-only, unverified) reference site is excluded by default; pass `includeFuzzy` to include it anyway. Same-named symbols in *other* files are reported, not blocked. No built-in undo; revert via git. |
 
 ## 5. Configuration
@@ -243,7 +298,7 @@ npm run install:vscode # build + test + package + code --install-extension, end 
 npm run link-cli       # optional: put the dev `pairs` on PATH (npm run unlink-cli to remove)
 ```
 
-**Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo` re-records the Live Changes GIF at the top of this page (Linux, needs `Xvfb` and `ffmpeg`). It runs `scripts/demo/drive.js` as a VS Code extension test: scripted edits go to the workspace, Live Changes picks them up, and the window is filmed.
+**Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo -- live|map|patterns` re-records the Highlights GIFs (Linux, needs `Xvfb`, `ffmpeg` and `python3`). It builds the demo shop from `scripts/demo/project.js` (with a git history), runs `scripts/demo/<scene>.js` as a VS Code extension test and films the window; webview clicks go through XTest (`scripts/demo/xinput.py`), with the map's click plan in `PAIRS_DEMO_PLAN`.
 
 `npx vscode-test --label copilot-simulation` runs a second VS Code test where no Copilot is driven: a simulated coding assistant types a new class and then changes `login` in the demo workspace, and the tests check what PAiRS reports (added, changed, removed, and the unchanged caller of a changed function). `bash scripts/record-live-view-test.sh` films that run into the GIF below (Linux, needs `Xvfb` and `ffmpeg`).
 
