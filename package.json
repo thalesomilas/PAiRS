@@ -930,7 +930,7 @@
         "name": "pairs_analyze",
         "displayName": "PAiRS: analyze (dead code, cycles, hotspots)",
         "toolReferenceName": "pairsAnalyze",
-        "modelDescription": "Workspace analyses by `kind`: dead_code (zero-reference candidates), fan_out (most outgoing calls), cycles (module/type), test_gap (exported symbols no test references).",
+        "modelDescription": "Workspace analyses by `kind`: dead_code (zero-reference candidates), fan_out (most outgoing calls), cycles (module/type), test_gap (exported symbols no test references), anti_patterns (god class, long method, cycles, hubs, ... with numbers).",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -941,7 +941,8 @@
                 "dead_code",
                 "fan_out",
                 "cycles",
-                "test_gap"
+                "test_gap",
+                "anti_patterns"
               ]
             },
             "scope": {
@@ -963,6 +964,28 @@
             "includeExported": {
               "type": "boolean",
               "description": "dead_code: also exported symbols."
+            },
+            "patterns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "god_class",
+                  "long_method",
+                  "long_params",
+                  "type_cycle",
+                  "deep_inheritance",
+                  "hub",
+                  "feature_envy",
+                  "data_class",
+                  "refused_bequest"
+                ]
+              },
+              "description": "anti_patterns: only these."
+            },
+            "includeFuzzy": {
+              "type": "boolean",
+              "description": "anti_patterns: include fuzzy edges."
             },
             "limit": {
               "type": "integer",

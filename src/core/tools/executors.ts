@@ -19,6 +19,7 @@ import { callerTree, callPaths, type CallerNode, type CallerTree, type CallPaths
 import { classInfo, type ClassInfo, type ClassUser } from '../analyze/classInfo';
 import { classDiagram, renderClassDiagram, typePatterns } from '../analyze/classDiagram';
 import { patternProse } from '../analyze/designPatterns';
+import { antiPatterns, typeAntiPatterns, antiPatternProse, ANTI_PATTERN_LABEL } from '../analyze/antiPatterns';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
 import { buildBrief, renderBrief } from '../analyze/brief';
@@ -875,6 +876,8 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       // Mermaid comments, so the output stays a valid diagram.
       const hinted = res.types.filter((t) => t.patterns?.length);
       if (hinted.length) out += `\n%% likely patterns (structural hints): ${hinted.map((t) => `${t.symbol.name}: ${patternProse(t.patterns!)}`).join(' | ')}`;
+      const flagged = res.types.filter((t) => t.antiPatterns?.length);
+      if (flagged.length) out += `\n%% anti-patterns: ${flagged.map((t) => `${t.symbol.name}: ${antiPatternProse(t.antiPatterns!)}`).join(' | ')}`;
       return res.omitted === 0 ? out : `${out}\n%% ${moreFooter(res.omitted, { limit: input.limit, max: 200 }).trim()}`;
     },
 
@@ -932,7 +935,9 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       if (!info) return `No symbol id for "${input.name}".`;
       const patterns = await typePatterns(store, r.sym, deps.readSource);
       const out = renderClassInfo(info, input.limit);
-      return patterns.length ? `${out}\nlikely patterns: ${patternProse(patterns)}` : out;
+      const anti = await typeAntiPatterns(store, r.sym, { includeFuzzy: input.includeFuzzy });
+      const withPatterns = patterns.length ? `${out}\nlikely patterns: ${patternProse(patterns)}` : out;
+      return anti.length ? `${withPatterns}\nanti-patterns: ${antiPatternProse(anti)}` : withPatterns;
     },
 
     async file_deps(input) {
@@ -993,6 +998,20 @@ export function createExecutors(deps: ExecutorDeps): Executors {
           const ring = (c: string[]): string =>
             (c.length > CYCLE_MEMBERS_MAX ? [...c.slice(0, CYCLE_MEMBERS_MAX), `… +${c.length - CYCLE_MEMBERS_MAX} more`] : [...c, c[0]!]).join(' → ');
           return `${page.length} cycle(s):\n` + page.map((c, i) => `  ${i + 1}. ${ring(c)}`).join('\n') + note;
+        }
+        case 'anti_patterns': {
+          const res = await antiPatterns(store, {
+            path: input.pathPrefix,
+            kinds: input.patterns,
+            includeFuzzy: input.includeFuzzy,
+            limit: input.limit,
+            offset: input.offset,
+          });
+          if (res.total === 0) return 'No anti-patterns found (given filters).';
+          const left = res.total - input.offset - res.findings.length;
+          const note = left > 0 ? moreFooter(left, { limit: input.limit, offset: input.offset, max: 100, canOffset: true }) : '';
+          return `${res.total} anti-pattern finding(s), most severe first (severity = % of threshold; "likely" = heuristic):\n` +
+            res.findings.map((f) => `  - [${f.severity}] ${ANTI_PATTERN_LABEL[f.kind]}${f.likely ? ' (likely)' : ''} ${citeBare(f.symbol)} — ${f.evidence}`).join('\n') + note;
         }
         case 'test_gap': {
           const rows = await store.untested({ pathPrefix: input.pathPrefix, excludePath: input.excludePath, limit: probe, offset: input.offset });

@@ -20,6 +20,7 @@
 import { escapeRegExp } from './regex';
 import type { CodeStore } from '../../store/graph/codeStore';
 import { detectPatterns, patternLabel, type PatternHint } from './designPatterns';
+import { antiPatterns, antiPatternLabel, type AntiPatternFinding } from './antiPatterns';
 import type { CodeLang, EdgeConfidence, EdgeRecord, SymbolKind, SymbolRecord } from '../indexer/types';
 
 export interface ClassDiagramOptions {
@@ -52,6 +53,8 @@ export interface DiagramType {
   members: DiagramMember[];
   /** Likely design patterns (structural hints, not proof). */
   patterns?: PatternHint[];
+  /** Anti-patterns of the type itself (god class, cycle, ...). */
+  antiPatterns?: AntiPatternFinding[];
 }
 
 export type RelationKind = 'extends' | 'implements' | 'composition' | 'aggregation' | 'association';
@@ -551,11 +554,15 @@ export async function classDiagram(store: CodeStore, opts: ClassDiagramOptions =
   const ids = mermaidIds(symbols);
   // Over every type in scope, so a strategy's implementers count even when not drawn.
   const patterns = detectPatterns([...infos.values()], relations);
+  const anti = new Map<number, AntiPatternFinding[]>();
+  const kinds = ['god_class', 'type_cycle', 'deep_inheritance', 'data_class', 'refused_bequest', 'hub'] as const;
+  for (const f of (await antiPatterns(store, { kinds })).findings) if (kept.has(f.symbol.id)) (anti.get(f.symbol.id) ?? anti.set(f.symbol.id, []).get(f.symbol.id)!).push(f);
   return {
     types: symbols.map((s) => {
       const info = infos.get(s.id)!;
       const p = patterns.get(s.id);
-      return { id: ids.get(s.id)!, symbol: s, stereotype: info.stereotype, members: info.members, ...(p ? { patterns: p } : {}) };
+      const a = anti.get(s.id);
+      return { id: ids.get(s.id)!, symbol: s, stereotype: info.stereotype, members: info.members, ...(p ? { patterns: p } : {}), ...(a ? { antiPatterns: a } : {}) };
     }),
     relations: relations.filter((r) => kept.has(r.fromId) && kept.has(r.toId)),
     omitted: ordered.length - kept.size,
@@ -623,7 +630,7 @@ export function renderClassDiagram(res: ClassDiagramResult): string {
   for (const t of res.types) {
     const label = t.id === t.symbol.name ? '' : `["${t.symbol.name.replace(/["\n]/g, '')}"]`;
     const body = [...new Set(t.members.map(memberLine))];
-    const tag = [t.stereotype, t.patterns?.length ? patternLabel(t.patterns) : null].filter(Boolean).join(' · ');
+    const tag = [t.stereotype, t.patterns?.length ? patternLabel(t.patterns) : null, t.antiPatterns?.length ? antiPatternLabel(t.antiPatterns) : null].filter(Boolean).join(' · ');
     if (tag) body.unshift(`<<${tag}>>`);
     const max = MEMBERS_SHOWN + (tag ? 1 : 0);
     if (body.length > max) body.splice(max, body.length - max, `… +${body.length - max} more`);

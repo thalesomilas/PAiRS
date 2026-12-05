@@ -28,6 +28,7 @@ import { hierarchy } from '../../core/analyze/hierarchy';
 import { callerTree, callPaths, type CallerNode } from '../../core/analyze/callPath';
 import { classInfo } from '../../core/analyze/classInfo';
 import { classDiagram, renderClassDiagram, typePatterns } from '../../core/analyze/classDiagram';
+import { antiPatterns, typeAntiPatterns } from '../../core/analyze/antiPatterns';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../../core/analyze/moduleMap';
 import { planRename, applyPlan } from '../../core/tools/rename';
 import {
@@ -370,11 +371,13 @@ export function jsonClassInfo(store: CodeStore, input: CodeToolInput<'class_info
     const c = await classInfo(store, r.sym.id, input.depth, input.includeFuzzy);
     if (!c) return { symbol: null, message: `No symbol id for "${input.name}".` };
     const patterns = await typePatterns(store, r.sym, readSource);
+    const anti = await typeAntiPatterns(store, r.sym, { includeFuzzy: input.includeFuzzy });
     const h = (nodes: typeof c.ancestors) =>
       paginate(nodes, input.limit).page.map((d) => ({ ...slim(d.symbol, { sig: 'none' }), depth: d.depth, ...fuzzyOnly(d.confidence) }));
     return {
       symbol: slim(c.seed),
       ...(patterns.length ? { likelyPatterns: patterns } : {}),
+      ...(anti.length ? { antiPatterns: anti.map((a) => ({ pattern: a.kind, ...(a.likely ? { likely: true } : {}), severity: a.severity, evidence: a.evidence })) } : {}),
       ancestors: h(c.ancestors),
       descendants: h(c.descendants),
       members: c.members.slice(0, input.limit).map((m) => slim(m, { file: false })),
@@ -596,6 +599,22 @@ export function jsonAnalyze(store: CodeStore, input: CodeToolInput<'analyze'>): 
         const cycles = await store.findCycles({ edge: 'DEPENDS_ON', scope: input.scope, pathPrefix: input.pathPrefix, limit: 101 });
         const { page, paging } = paginate(cycles, input.limit);
         return { kind: input.kind, scope: input.scope, ...paging, cycles: page };
+      }
+      case 'anti_patterns': {
+        const res = await antiPatterns(store, {
+          path: input.pathPrefix,
+          kinds: input.patterns,
+          includeFuzzy: input.includeFuzzy,
+          limit: input.limit,
+          offset: input.offset,
+        });
+        const more = res.total - input.offset - res.findings.length;
+        return {
+          kind: input.kind,
+          total: res.total,
+          ...(more > 0 ? { more, nextOffset: input.offset + input.limit } : {}),
+          findings: res.findings.map((f) => ({ pattern: f.kind, ...(f.likely ? { likely: true } : {}), severity: f.severity, ...slim(f.symbol, { sig: 'none' }), evidence: f.evidence })),
+        };
       }
       case 'test_gap': {
         const { rows, ...rest } = paged(

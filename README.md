@@ -197,7 +197,7 @@ These are the same operations, exposed as VS Code Language Model Tools (Copilot,
 | `class_info` | A type in one call: ancestors, subtypes, members, and users (references to the type and calls/reads of its members), grouped by file. CLI: `pairs class_info T`. |
 | `file_deps` | File-level importers or imports, optionally transitive. |
 | `module_map` | Subsystems, cycles, layers, fan-in/fan-out, and drift; pass a `boundary` to see exactly what one module uses from another. |
-| `analyze` | Workspace-wide: `dead_code`, `fan_out`, `cycles`, `test_gap`. |
+| `analyze` | Workspace-wide: `dead_code`, `fan_out`, `cycles`, `test_gap`, `anti_patterns` (god class, long method/params, type cycles, deep inheritance, hubs, likely feature envy/data class/refused bequest; thresholds: `DEFAULT_THRESHOLDS` in `antiPatterns.ts`). |
 | **`rename_symbol`** | **The headline feature.** Renames a symbol and every reference site the graph can verify — callers, readers, writers, implementers — in one atomic pass. Aborts untouched if any site can't be matched safely, or if the new name is already declared in the same file/impl block — re-index and retry, or pick another name. A fuzzy (name-only, unverified) reference site is excluded by default; pass `includeFuzzy` to include it anyway. Same-named symbols in *other* files are reported, not blocked. No built-in undo; revert via git. |
 
 ## 5. Configuration
