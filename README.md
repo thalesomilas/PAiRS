@@ -241,7 +241,7 @@ npm run install:vscode # build + test + package + code --install-extension, end 
 npm run link-cli       # optional: put the dev `pairs` on PATH (npm run unlink-cli to remove)
 ```
 
-**Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo` re-records the Live Changes GIF (Linux, needs `Xvfb` and `ffmpeg`).
+**Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo` re-records the Live Changes GIF at the top of this page (Linux, needs `Xvfb` and `ffmpeg`). It runs `scripts/demo/drive.js` as a VS Code extension test: scripted edits go to the workspace, Live Changes picks them up, and the window is filmed.
 
 The first build compiles the GDScript grammar to wasm (no prebuilt exists), which downloads a small toolchain once and caches the result. See [CONTRIBUTING](https://github.com/thalesomilas/PAiRS/blob/main/.github/CONTRIBUTING.md).
 
