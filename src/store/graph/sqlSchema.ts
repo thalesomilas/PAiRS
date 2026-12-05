@@ -37,7 +37,11 @@
  * receiver type and the call (`this.deps.store.stats()`), so a multi-hop receiver
  * resolves through each field's declared type (Step T2). Old databases are rebuilt.
  */
-export const SCHEMA_VERSION = 14;
+/**
+ * v15: PendingRef.retired — a full index flags (not deletes) refs nothing
+ * resolved, so a later incremental index declaring the name can re-link them.
+ */
+export const SCHEMA_VERSION = 15;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(
@@ -95,7 +99,8 @@ export const SCHEMA_DDL: readonly string[] = [
      selfReceiver INTEGER DEFAULT 0,
      receiverType TEXT DEFAULT NULL,
      receiverPath TEXT DEFAULT NULL,
-     inTest INTEGER DEFAULT 0
+     inTest INTEGER DEFAULT 0,
+     retired INTEGER NOT NULL DEFAULT 0
    )`,
   // Names a file binds from OUTSIDE the workspace (`import { expect } from
   // 'vitest'`). Needed by resolvePending, which re-resolves parked refs long
