@@ -20,6 +20,10 @@ export interface ReviewItem {
   title: string;
   reason: string;
   test: boolean;
+  /** Node key of the symbol the item is about, to jump to. */
+  focus: string;
+  /** File the item is about, to group the list by. */
+  file: string;
   /** Index into the sources, for label and colour. */
   source: number;
 }
@@ -44,6 +48,8 @@ export interface ReviewView {
   sources: string[];
   items: ReviewItem[];
   counts: Record<Level, number>;
+  /** Files with changes (listed or not), for the session header. */
+  files: number;
   /** Details that are in test files. */
   tests: number;
   writing: string[];
@@ -105,7 +111,8 @@ export function buildReview(sources: readonly ReviewSource[], since: Since, scop
     counts[level]++;
     if (listed[level] >= MAX_LISTED) continue;
     listed[level]++;
-    items.push({ id: e.id, level, title, reason, test, source: e.index });
+    const file = e.net.nodes.find((n) => n.key === e.item.focus)?.file ?? e.net.files[0]?.path ?? '';
+    items.push({ id: e.id, level, title, reason, test, file, focus: e.item.focus, source: e.index });
   }
   const byId = new Map(every.map((e) => [e.id, e]));
   const play = (id: string): PlayScene | undefined => {
@@ -126,6 +133,7 @@ export function buildReview(sources: readonly ReviewSource[], since: Since, scop
       sources: sources.map((s) => s.label),
       items,
       counts,
+      files: sources.reduce((n, s) => n + (s.net?.files.length ?? 0), 0),
       tests: all.filter((e) => e.item.level === 'detail' && e.item.test).length,
       writing: sources.flatMap((s) => s.net?.writing ?? []),
       unlisted: all.length - items.length + sources.reduce((n, s) => n + (s.net?.omitted ?? 0), 0),

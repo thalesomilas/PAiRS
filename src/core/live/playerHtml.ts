@@ -21,6 +21,13 @@ select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-back
 #summary { flex: none; max-height: 38%; overflow: auto; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
 #summary[hidden], select[hidden], button.tb[hidden] { display: none; }
 #summary h3 { margin: 2px 0 4px; font-size: 12px; color: #b45309; }
+#summary h3.files { color: var(--muted); margin-top: 8px; }
+#summary .item .fl { margin-left: auto; font-size: 11px; }
+#session { color: #fff; background: var(--brand); border-radius: 9px; padding: 0 9px; font-weight: 600; white-space: nowrap; }
+#session.done { background: #15803d; }
+#session[hidden] { display: none; }
+#more { position: absolute; right: 12px; bottom: 8px; padding: 1px 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-weight: 600; }
+#more[hidden] { display: none; }
 #summary h3.calm { color: #15803d; }
 #summary summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
 #summary .item { display: flex; gap: 7px; align-items: baseline; width: 100%; text-align: left; font: inherit; color: var(--fg); background: none; border: 0; border-left: 3px solid transparent; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
@@ -225,7 +232,7 @@ const SCRIPT = `
     emptyCard();
     mark();
     $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
-    if (!s) { clearStage(); ['title', 'text', 'quote', 'files', 'count'].forEach(function (id) { $(id).textContent = ''; }); return; }
+    if (!s) { $('more').hidden = true; clearStage(); ['title', 'text', 'quote', 'files', 'count'].forEach(function (id) { $(id).textContent = ''; }); return; }
     var beat = s.beats[bi], whole = bi === 0;
     if (drawn !== s) { clearStage(); drawn = s; }
     var byKey = {}; s.nodes.forEach(function (n) { byKey[n.key] = n; });
@@ -262,6 +269,9 @@ const SCRIPT = `
     var near = whole ? shown : shown.filter(function (b) { return focus[b.key]; });
     if (!near.length) near = shown.length ? shown : beat.stage.boxes;
     if (near.length) camera(near);
+    $('more').hidden = !beat.stage.hidden;
+    $('more').textContent = '+' + beat.stage.hidden + ' more';
+    $('more').title = beat.stage.hidden + ' more nodes are not drawn; the stage holds ${MAX_BOXES}. Pick one of the items above to see its neighbours.';
     $('caption').className = beat.tone;
     var text = $('text');
     text.textContent = beat.text + (beat.stage.hidden ? ' (' + beat.stage.hidden + ' more not drawn; the stage holds ${MAX_BOXES}.)' : '');
@@ -303,13 +313,18 @@ const SCRIPT = `
     vscode.postMessage({ type: 'show', id: id });
   }
 
-  function row(item, host) {
+  function row(item, host, showFile) {
     var b = document.createElement('button');
     b.className = 'item'; b.setAttribute('data-id', item.id);
     if (review.sources.length > 1) div('src', review.sources[item.source], b).style.setProperty('--s', SOURCE_COLORS[item.source % SOURCE_COLORS.length]);
     var name = document.createElement('b'); name.textContent = item.title; b.appendChild(name);
     var why = document.createElement('span'); why.textContent = item.reason; b.appendChild(why);
+    if (showFile && item.file) { var fl = document.createElement('span'); fl.className = 'fl'; fl.textContent = item.file.slice(item.file.lastIndexOf('/') + 1); fl.title = item.file; b.appendChild(fl); }
     b.onclick = function () { pick(item.id); };
+    // The symbol itself: a click on its name opens it in the editor, a click elsewhere on the row plays it.
+    name.title = 'Open ' + item.title + ' in the editor';
+    name.style.textDecoration = 'underline dotted';
+    name.onclick = function (e) { e.stopPropagation(); vscode.postMessage({ type: 'open', scene: item.id, key: item.focus }); };
     host.appendChild(b);
   }
 
@@ -321,6 +336,24 @@ const SCRIPT = `
     d.ontoggle = function () { opened[level] = d.open; };
     of.forEach(function (i) { row(i, d); });
     host.appendChild(d);
+  }
+
+  // The rest of the changes, one fold per file; files with the most structural change first.
+  function byFile(host) {
+    var rest = review.items.filter(function (i) { return i.level !== 'attention'; });
+    if (!rest.length) return;
+    var files = {}, order = [];
+    rest.forEach(function (i) { var f = i.file || '(unknown file)'; if (!files[f]) { files[f] = []; order.push(f); } files[f].push(i); });
+    var weight = function (f) { return files[f].filter(function (i) { return i.level === 'structure'; }).length; };
+    order.sort(function (a, b) { return weight(b) - weight(a) || a.localeCompare(b); });
+    var h = document.createElement('h3'); h.className = 'files'; h.textContent = order.length + (order.length === 1 ? ' other changed file' : ' other changed files'); host.appendChild(h);
+    order.forEach(function (f) {
+      var d = document.createElement('details'), head = document.createElement('summary');
+      head.textContent = f + ' (' + files[f].length + ')'; d.appendChild(head); d.open = !!opened[f];
+      d.ontoggle = function () { opened[f] = d.open; };
+      files[f].forEach(function (i) { row(i, d, false); });
+      host.appendChild(d);
+    });
   }
 
   function setScope(path) { vscode.postMessage({ type: 'scope', value: path }); }
@@ -354,7 +387,7 @@ const SCRIPT = `
     select.value = current;
     select.hidden = !net || !review || (!current && paths.length < 2);
     // Marking is for everything, so it is not offered while only a part is in view.
-    $('reviewed').hidden = replay || $('since').value !== 'reviewed' || (net && !!current);
+    $('reviewed').hidden = replay || $('since').value === 'saves' || (net && !!current);
   }
 
   function summaryList() {
@@ -366,12 +399,12 @@ const SCRIPT = `
       overview(host);
       if (c.attention) {
         var h = document.createElement('h3'); h.textContent = '⚠ ' + c.attention + (c.attention === 1 ? ' needs attention' : ' need attention'); host.appendChild(h);
-        review.items.forEach(function (i) { if (i.level === 'attention') row(i, host); });
+        review.items.forEach(function (i) { if (i.level === 'attention') row(i, host, true); });
       } else if (review.items.length) {
         var calm = document.createElement('h3'); calm.className = 'calm'; calm.textContent = '✓ Nothing needs attention'; host.appendChild(calm);
       }
-      group('structure', c.structure + (c.structure === 1 ? ' structural change' : ' structural changes'), host);
-      group('detail', c.detail + (c.detail === 1 ? ' detail' : ' details') + (review.tests ? ' (' + review.tests + ' in tests)' : ''), host);
+      byFile(host);
+      if (review.tests) lines.push(review.tests + ' of the details are in tests.');
       if (review.writing.length) lines.push('Still being written: ' + review.writing.join(', '));
       if (review.unlisted) lines.push(review.unlisted + ' more changes are not listed.');
       var out = review.outside;
@@ -464,7 +497,7 @@ const SCRIPT = `
       m.sources.forEach(function (s) { var o = document.createElement('option'); o.value = s.id; o.textContent = s.label; select.appendChild(o); });
       select.value = m.source; select.hidden = m.replay || m.sources.length < 2;
       $('since').value = m.since; $('since').hidden = m.replay;
-      $('reviewed').hidden = m.replay || m.since !== 'reviewed';
+      $('reviewed').hidden = m.replay || m.since === 'saves';
       note = m.note; speed = m.speed; $('speed').value = String(m.speed);
       summaryList();
     } else if (m.type === 'review') {
@@ -472,6 +505,10 @@ const SCRIPT = `
       $('mode').textContent = '● Live';
       $('load').textContent = 'Replay recording…';
       onReview(m.view);
+    } else if (m.type === 'session') {
+      var sb = $('session');
+      sb.hidden = !m.text; sb.textContent = m.text || ''; sb.className = m.ended ? 'done' : '';
+      sb.title = m.reason || '';
     } else if (m.type === 'show') {
       scenes = [m.scene]; si = 0; bi = 0; playing = true; drawn = null; show();
     } else if (m.type === 'add') {
@@ -503,10 +540,11 @@ export function playerHtml(nonce: string, cspSource: string): string {
 <style>${STYLE}</style>
 </head>
 <body>
-<header class="bar"><span class="brand">✦ PAiRS</span><span id="mode">● Live</span><span id="files"></span><span id="waiting"></span><span class="grp"><select id="source" aria-label="Source" hidden></select><select id="scope" aria-label="Folder or module" hidden></select><select id="since" aria-label="Compare with"><option value="reviewed">since I last looked</option><option value="session">since the session started</option><option value="saves">every save</option></select><button class="tb" id="reviewed" title="Start again from here">✓ Mark reviewed</button><button class="tb" id="load">Replay recording…</button><button class="tb" id="rec">● Record</button></span><span class="legend" id="legend"></span></header>
+<header class="bar"><span class="brand">✦ PAiRS</span><span id="mode">● Live</span><span id="session" hidden></span><span id="files"></span><span id="waiting"></span><span class="grp"><select id="source" aria-label="Source" hidden></select><select id="scope" aria-label="Folder or module" hidden></select><select id="since" aria-label="Compare with"><option value="reviewed">since I last looked</option><option value="session">since the session started</option><option value="saves">every save</option></select><button class="tb" id="reviewed" title="Start again from here">✓ Mark reviewed</button><button class="tb" id="load">Replay recording…</button><button class="tb" id="rec">● Record</button></span><span class="legend" id="legend"></span></header>
 <section id="summary" aria-label="Changes by importance" hidden></section>
 <main>
   <svg id="stage" viewBox="0 0 700 360" aria-label="Diagram of the change"><g id="edges"></g><g id="boxes"></g></svg>
+  <div id="more" hidden></div>
   <div id="empty"><div class="card"><div class="spark">✦</div><h2 id="emptyTitle">Waiting for changes</h2><div id="emptyText">Edit and save a source file, and what changed in the structure of the code plays here.</div><div class="tips">Click a box to open it · <kbd>Space</kbd> pauses · <kbd>←</kbd> <kbd>→</kbd> step</div></div></div>
 </main>
 <div id="caption" class="info" aria-live="polite"><div id="title"></div><div id="text"></div><div id="quote"></div></div>

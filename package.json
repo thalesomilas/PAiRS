@@ -270,6 +270,18 @@
           ],
           "description": "Playback speed of the Live Changes panel."
         },
+        "pairs.liveView.agentReveal": {
+          "type": "boolean",
+          "default": true,
+          "description": "When an AI agent (Copilot agent mode, Claude Code, Cursor, Cline ...) starts editing, open the Live Changes panel on its session. Detection uses editor signals only and is quiet while you type by hand."
+        },
+        "pairs.liveView.agentIdleSeconds": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 5,
+          "maximum": 600,
+          "description": "Close the agent session as a reviewable summary after the agent has been quiet this many seconds."
+        },
         "pairs.liveView.worktrees": {
           "type": "boolean",
           "default": true,
