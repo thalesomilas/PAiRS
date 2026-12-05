@@ -315,7 +315,7 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
  * the single invoke() via the tool's optional `workspaceFolder` input,
  * defaulting to the first/only open folder to match the single-root behavior.
  */
-function registerLmTools(workspaces: Workspace[]): vscode.Disposable[] {
+export function registerLmTools(workspaces: Workspace[]): vscode.Disposable[] {
   const executorsByFolder = buildExecutorsByFolder(workspaces);
   const disabled = new Set(vscode.workspace.getConfiguration('pairs').get<string[]>('disabledTools', []));
   const disposables: vscode.Disposable[] = [];
@@ -367,7 +367,7 @@ async function pickWorkspace(workspaces: Workspace[]): Promise<Workspace | undef
 }
 
 /** Quick-pick symbol search over the store's lookup(). */
-async function findSymbol(ws: Workspace): Promise<void> {
+export async function findSymbol(ws: Workspace): Promise<void> {
   const name = await vscode.window.showInputBox({ prompt: 'PAiRS: find symbol by name (bare or qualified)' });
   if (!name) return;
   const hit = await ws.store.lookup(name);
@@ -389,7 +389,7 @@ async function findSymbol(ws: Workspace): Promise<void> {
 }
 
 /** Status-bar click target: a quick pick of PAiRS actions (nothing runs until the user chooses). */
-async function showMenu(): Promise<void> {
+export async function showMenu(): Promise<void> {
   const items: Array<vscode.QuickPickItem & { run: () => Thenable<unknown> | void }> = [
     { label: '$(refresh) Re-index', description: 'Update the index from changed files', run: () => vscode.commands.executeCommand('pairs.reindex') },
     { label: '$(trash) Rebuild index from scratch', description: 'Drop the index and re-parse everything', run: () => vscode.commands.executeCommand('pairs.rebuildIndex') },

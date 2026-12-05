@@ -187,13 +187,17 @@ export async function moduleMap(store: CodeStore, opts: ModuleMapOptions = {}): 
     weight.set(key, (weight.get(key) ?? 0) + w);
   }
 
+  // Every directory with indexed symbols is a module, even with no
+  // inter-module edges (flat project: one directory, zero edges).
+  const facts = await moduleFacts(store, opts, internal);
+  for (const key of facts.keys()) moduleSet.add(key);
   const modules = [...moduleSet].sort();
   const edges = [...weight.entries()].map(([k, w]) => {
     const [from, to] = k.split(' ');
     return { from: from!, to: to!, weight: w };
   });
 
-  return moduleMapFromEdges(modules, edges, opts, await moduleFacts(store, opts, internal));
+  return moduleMapFromEdges(modules, edges, opts, facts);
 }
 
 /** Confidence-weighted file-dependency count: fuzzy edges count half. Shared by moduleMap and moduleNeighbours so their weights agree. */

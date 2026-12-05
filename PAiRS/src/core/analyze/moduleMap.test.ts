@@ -130,3 +130,17 @@ describe('moduleMapFromEdges', () => {
     expect(loose.clusters.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('moduleMap on a flat project', () => {
+  it('lists the single directory as a module when there are no inter-directory edges', async () => {
+    const { indexProject } = await import('../../test/indexProject');
+    const { moduleMap } = await import('./moduleMap');
+    const { store } = await indexProject({
+      'src/a.ts': 'export function a(): number { return 1; }\n',
+      'src/b.ts': "import { a } from './a';\nexport function b(): number { return a(); }\n",
+    });
+    const map = await moduleMap(store);
+    expect(map.modules.length).toBeGreaterThanOrEqual(1);
+    expect(map.modules).toContain('src');
+  });
+});

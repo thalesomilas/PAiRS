@@ -52,6 +52,10 @@ A multi-root workspace gets one independent index per folder.
 
 ## 2. Using it in VS Code
 
+![PAiRS walkthrough: Find Symbol, hover insight, Relations call tree, Module Map, action menu, re-index, and the Testing view](assets/demo.gif)
+
+The GIF walks the features on a small demo project (`src/catalog`, `src/cart`, `src/checkout`, `src/app`): Find Symbol, hover insight, the Relations call tree, the Module Map, the action menu, re-indexing, and the extension's test suite in VS Code's Testing view (490 tests passing).
+
 ### Commands (Command Palette → `Ctrl+Shift+P` / `Cmd+Shift+P`)
 
 | Command | What it does |
@@ -97,6 +101,8 @@ Bottom-right shows `pairs <N> sym · <P>% fuzzy` — total indexed symbols and t
 ### Copilot agent-mode tools
 
 PAiRS registers its analysis functions as native VS Code Language Model Tools, so **GitHub Copilot in agent mode can call them directly** (no MCP server needed) — `find_symbol`, `get_symbol`, `outline`, `grep_symbols`, `context_pack`, `impact`, `diff_impact`, `hierarchy`, `who_calls`, `file_deps`, `module_map`, `analyze`, `rename_symbol`. See §4 for what each does. In **untrusted workspaces** (Workspace Trust restricted mode) `diff_impact` is disabled because it runs `git`; everything else works.
+
+Each tool can be turned off individually with `pairs.disabledTools` (§5). The registration path is covered by automated tests (`src/adapters/vscode/lmTools.test.ts`): every `pairs_*` tool is registered, disabled tools are skipped, and invoking `pairs_find_symbol` returns the definition as text. We have not verified the Copilot Chat UI itself (the tool picker under *Configure Tools*) because it needs a signed-in Copilot account.
 
 ### Claude Code integration
 
