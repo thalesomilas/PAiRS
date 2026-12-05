@@ -25,6 +25,8 @@ import { impact } from '../../core/analyze/impact';
 import { diffImpact } from '../../core/analyze/diffImpact';
 import type { DiffHunk } from '../../core/analyze/diffImpact';
 import { hierarchy } from '../../core/analyze/hierarchy';
+import { callerTree, callPaths, type CallerNode } from '../../core/analyze/callPath';
+import { classInfo } from '../../core/analyze/classInfo';
 import { classDiagram, renderClassDiagram } from '../../core/analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../../core/analyze/moduleMap';
 import { planRename, applyPlan } from '../../core/tools/rename';
@@ -317,6 +319,66 @@ export function jsonHierarchy(store: CodeStore, input: CodeToolInput<'hierarchy'
       seed: slim(res.seed),
       ancestors: side(res.ancestors, res.ancestorsTruncated),
       descendants: side(res.descendants, res.descendantsTruncated),
+    };
+  });
+}
+
+type CallerNodeJson = { sym: SlimSymbol; confidence?: EdgeConfidence; seen?: true; callers?: CallerNodeJson[]; more?: number };
+
+export function jsonCallPath(store: CodeStore, input: CodeToolInput<'call_path'>): Promise<unknown> {
+  return guarded(store, async () => {
+    const r = await resolveOneJson(store, input.name, input.path);
+    if ('ambiguous' in r) return ambiguousOut(r.candidates);
+    if ('miss' in r) return { symbol: null, message: r.message, ...dym(r) };
+    const o = { depth: input.depth, limit: input.limit, includeFuzzy: input.includeFuzzy, includeTests: input.includeTests };
+    if (input.from) {
+      const f = await resolveOneJson(store, input.from, input.fromPath);
+      if ('ambiguous' in f) return ambiguousOut(f.candidates);
+      if ('miss' in f) return { from: null, message: f.message, ...dym(f) };
+      const res = await callPaths(store, f.sym, r.sym, o);
+      return {
+        from: slim(res.from, { sig: 'none' }),
+        to: slim(res.to, { sig: 'none' }),
+        hops: res.hops,
+        paths: res.paths.map((p) => p.nodes.map((n, i) => ({ ...slim(n, { sig: 'none' }), ...(i > 0 && p.fuzzy[i - 1] ? { confidence: 'fuzzy' } : {}) }))),
+        ...(res.more > 0 ? { more: res.more } : {}),
+      };
+    }
+    const t = await callerTree(store, r.sym, o);
+    const conv = (n: CallerNode): CallerNodeJson => ({
+      sym: slim(n.symbol, { sig: 'none' }),
+      ...(n.fuzzy ? { confidence: 'fuzzy' as const } : {}),
+      ...(n.seen ? { seen: true as const } : {}),
+      ...(n.children.length ? { callers: n.children.map(conv) } : {}),
+      ...(n.more ? { more: n.more } : {}),
+    });
+    return {
+      symbol: slim(t.root, { sig: 'none' }),
+      callers: t.roots.map(conv),
+      ...(t.rootMore ? { more: t.rootMore } : {}),
+      count: t.count,
+      ...(t.depthLimited ? { depthLimited: true } : {}),
+    };
+  });
+}
+
+export function jsonClassInfo(store: CodeStore, input: CodeToolInput<'class_info'>): Promise<unknown> {
+  return guarded(store, async () => {
+    const r = await resolveOneJson(store, input.name, input.path);
+    if ('ambiguous' in r) return ambiguousOut(r.candidates);
+    if ('miss' in r) return { symbol: null, message: r.message, ...dym(r) };
+    const c = await classInfo(store, r.sym.id, input.depth, input.includeFuzzy);
+    if (!c) return { symbol: null, message: `No symbol id for "${input.name}".` };
+    const h = (nodes: typeof c.ancestors) =>
+      paginate(nodes, input.limit).page.map((d) => ({ ...slim(d.symbol, { sig: 'none' }), depth: d.depth, ...fuzzyOnly(d.confidence) }));
+    return {
+      symbol: slim(c.seed),
+      ancestors: h(c.ancestors),
+      descendants: h(c.descendants),
+      members: c.members.slice(0, input.limit).map((m) => slim(m, { file: false })),
+      ...(c.members.length > input.limit ? { moreMembers: c.members.length - input.limit } : {}),
+      users: c.users.slice(0, input.limit).map((u) => ({ ...slim(u.symbol, { sig: 'none' }), site: u.line, via: u.via, ...(u.fuzzy ? { confidence: 'fuzzy' } : {}) })),
+      ...(c.users.length > input.limit ? { moreUsers: c.users.length - input.limit } : {}),
     };
   });
 }

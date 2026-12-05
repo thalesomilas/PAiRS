@@ -133,6 +133,34 @@ export const codeToolSchemas = {
     }),
   },
 
+  call_path: {
+    description:
+      'Compact call tree: callers of `name` up to `depth` levels; with `from`, shortest call paths entry -> `name`. ~ = fuzzy.',
+    input: z.object({
+      name: z.string().min(1).describe('Target function/method (bare or qualified).'),
+      path: pathHint,
+      from: z.string().min(1).optional().describe('Entry symbol: list call paths from it to `name`. Omit for the callers tree.'),
+      fromPath: z.string().optional().describe('Prefer the `from` symbol defined in this file (path or suffix).'),
+      depth: z.number().int().min(1).max(6).default(3).describe('Levels (callers tree) or max hops (paths).'),
+      limit: z.number().int().min(1).max(200).default(30).describe('Max tree nodes / paths.'),
+      includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
+      includeTests: z.boolean().default(true).describe('Include edges from test files.'),
+      workspaceFolder,
+    }),
+  },
+
+  class_info: {
+    description: 'A type in one call: bases, subtypes, members, users (by file). Use before changing a class/interface.',
+    input: z.object({
+      name: z.string().min(1).describe('Bare or qualified class/interface/struct/trait name.'),
+      path: pathHint,
+      depth: z.number().int().min(1).max(6).default(2).describe('Hops for ancestors/subtypes.'),
+      includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
+      limit: z.number().int().min(1).max(100).default(15).describe('Max rows per section.'),
+      workspaceFolder,
+    }),
+  },
+
   file_deps: {
     description:
       'File-level dependencies: importers (what breaks if this file changes or moves) or imports. ' +

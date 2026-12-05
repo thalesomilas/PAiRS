@@ -109,7 +109,7 @@ Bottom-right shows `pairs <N> sym · <P>% fuzzy` — total indexed symbols and t
 
 ### Copilot agent-mode tools
 
-PAiRS registers its analysis functions as native VS Code Language Model Tools, so **GitHub Copilot in agent mode can call them directly** (no MCP server needed) — `find_symbol`, `get_symbol`, `outline`, `grep_symbols`, `context_pack`, `impact`, `diff_impact`, `hierarchy`, `who_calls`, `file_deps`, `module_map`, `analyze`, `rename_symbol`. See §4 for what each does. In **untrusted workspaces** (Workspace Trust restricted mode) `diff_impact` is disabled because it runs `git`; everything else works.
+PAiRS registers its analysis functions as native VS Code Language Model Tools, so **GitHub Copilot in agent mode can call them directly** (no MCP server needed) — `find_symbol`, `get_symbol`, `outline`, `grep_symbols`, `context_pack`, `impact`, `diff_impact`, `hierarchy`, `who_calls`, `call_path`, `class_info`, `file_deps`, `module_map`, `analyze`, `rename_symbol`. See §4 for what each does. In **untrusted workspaces** (Workspace Trust restricted mode) `diff_impact` is disabled because it runs `git`; everything else works.
 
 Each tool can be turned off individually with `pairs.disabledTools` (§5). The registration path is covered by automated tests (`src/adapters/vscode/lmTools.test.ts`): every `pairs_*` tool is registered, disabled tools are skipped, and invoking `pairs_find_symbol` returns the definition as text. We have not verified the Copilot Chat UI itself (the tool picker under *Configure Tools*) because it needs a signed-in Copilot account.
 
@@ -193,6 +193,8 @@ These are the same operations, exposed as VS Code Language Model Tools (Copilot,
 | `diff_impact` | Blast radius of the **current change**: maps the git diff's changed line ranges to the symbols containing them, then walks all of their dependants in one merged pass. Use instead of reading the diff and calling `impact` per changed function — a dependant reached from several changed symbols appears once, tagged with how many reach it. Defaults to the working tree; `--rev main...HEAD` for a range, `--staged` for the index. Changed lines inside no symbol (imports, module-level code, unindexed files) are listed separately, never silently dropped. |
 | `hierarchy` | Type ancestors (extends/implements) and descendants. |
 | `who_calls` | Direct callers or callees, one hop. |
+| `call_path` | Compact call structure: callers of a symbol up to `depth` levels as an indented tree (a file path only where it changes, `~` = fuzzy, `^` = already listed), or with `from` the shortest entry-to-target call paths. CLI: `pairs call_path X [--from Entry] [--depth N]`. |
+| `class_info` | A type in one call: ancestors, subtypes, members, and users (references to the type and calls/reads of its members), grouped by file. CLI: `pairs class_info T`. |
 | `file_deps` | File-level importers or imports, optionally transitive. |
 | `module_map` | Subsystems, cycles, layers, fan-in/fan-out, and drift; pass a `boundary` to see exactly what one module uses from another. |
 | `analyze` | Workspace-wide: `dead_code`, `fan_out`, `cycles`, `test_gap`. |

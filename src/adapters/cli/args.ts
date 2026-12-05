@@ -21,6 +21,8 @@ export const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
   diff_impact: [],
   hierarchy: ['name', 'path', 'depth'],
   class_diagram: ['name', 'path', 'depth'],
+  call_path: ['name', 'from', 'depth'],
+  class_info: ['name', 'path', 'depth'],
   who_calls: ['name', 'direction', 'path', 'includeTests'],
   file_deps: ['path', 'direction'],
   module_map: ['boundary'],

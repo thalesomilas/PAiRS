@@ -14,7 +14,9 @@ import type { AmbiguousSymbol, DeadCodeCandidate, EdgeKind, SymbolRecord } from 
 import { impact, IMPACT_MAX_NODES } from '../analyze/impact';
 import { diffImpact } from '../analyze/diffImpact';
 import type { DiffHunk } from '../analyze/diffImpact';
-import { hierarchy } from '../analyze/hierarchy';
+import { hierarchy, type HierarchyNode } from '../analyze/hierarchy';
+import { callerTree, callPaths, type CallerNode, type CallerTree, type CallPaths } from '../analyze/callPath';
+import { classInfo, type ClassInfo, type ClassUser } from '../analyze/classInfo';
 import { classDiagram, renderClassDiagram } from '../analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
@@ -578,6 +580,92 @@ const MEMBERS_MAX = 40;
 
 const fuzzyTag = (c: string): string => (c === 'fuzzy' ? '  [fuzzy]' : '');
 
+const nameOf = (s: SymbolRecord): string => s.qualified || s.name;
+
+/** `name:line`, with `  file` appended only when the file differs from `parentFile` (no repeated paths). */
+function treeLabel(s: SymbolRecord, parentFile: string): string {
+  return s.file === parentFile ? `${nameOf(s)}:${s.startLine}` : `${nameOf(s)}  ${s.file}:${s.startLine}`;
+}
+
+export function renderCallerTree(t: CallerTree, depth: number): string {
+  const head = `callers of ${nameOf(t.root)} [${t.root.kind}]  ${t.root.file}:${t.root.startLine}`;
+  if (t.roots.length === 0 && t.rootMore === 0) return `${head}\n(no callers${t.depthLimited ? '' : ' indexed'})`;
+  const lines: string[] = [];
+  let anyFuzzy = false;
+  let anySeen = false;
+  const walk = (nodes: CallerNode[], more: number, parentFile: string, indent: string): void => {
+    for (const n of nodes) {
+      anyFuzzy ||= n.fuzzy;
+      anySeen ||= n.seen;
+      lines.push(`${indent}${treeLabel(n.symbol, parentFile)}${n.fuzzy ? ' ~' : ''}${n.seen ? ' ^' : ''}`);
+      walk(n.children, n.more, n.symbol.file, indent + '  ');
+    }
+    if (more > 0) lines.push(`${indent}+${more} more`);
+  };
+  walk(t.roots, t.rootMore, t.root.file, '  ');
+  const legend = [anyFuzzy ? '~ fuzzy' : '', anySeen ? '^ listed above' : ''].filter(Boolean).join(', ');
+  const tail = t.depthLimited ? `\n(depth ${depth} reached; raise depth for more)` : '';
+  return `${head}  (${t.count} caller(s), depth ${depth}${legend ? `; ${legend}` : ''})\n${lines.join('\n')}${tail}`;
+}
+
+export function renderCallPaths(r: CallPaths, depth: number): string {
+  const head = `${nameOf(r.from)} -> ${nameOf(r.to)}`;
+  if (r.paths.length === 0) {
+    return r.from.id === r.to.id
+      ? `${head}: same symbol.`
+      : `No call path ${head} within ${depth} hop(s)${r.depthLimited ? '; raise depth' : ''}. (resolved edges only unless includeFuzzy)`;
+  }
+  const chains = r.paths.map((p) => p.nodes.map((n, i) => (i === 0 ? n.name : `${p.fuzzy[i - 1] ? '~>' : '>'} ${n.name}`)).join(' '));
+  const byFile = new Map<string, Map<number, string>>();
+  for (const p of r.paths) {
+    for (const n of p.nodes) {
+      let m = byFile.get(n.file);
+      if (!m) byFile.set(n.file, (m = new Map()));
+      m.set(n.id, `${n.name}:${n.startLine}`);
+    }
+  }
+  const files = [...byFile].map(([f, m]) => `${f}: ${[...m.values()].join(', ')}`);
+  const anyFuzzy = r.paths.some((p) => p.fuzzy.some(Boolean));
+  const more = r.more > 0 ? `\n+${r.more} more path(s) (raise limit)` : '';
+  return `${r.paths.length}${r.more > 0 ? '+' : ''} path(s) ${head}, ${r.hops} hop(s)${anyFuzzy ? ' (~> fuzzy)' : ''}:\n${chains.join('\n')}${more}\n${files.join('\n')}`;
+}
+
+export function renderClassInfo(c: ClassInfo, limit: number): string {
+  const s = c.seed;
+  const lines = [`${nameOf(s)} [${s.kind}]  ${s.file}:${s.startLine}-${s.endLine}`];
+  const refs = (nodes: HierarchyNode[]): string => {
+    const shown = nodes.slice(0, limit).map((n) => `${nameOf(n.symbol)}${n.depth > 1 ? ` (+${n.depth})` : ''} ${n.symbol.file === s.file ? '' : `${n.symbol.file}:`}${n.symbol.startLine}${n.confidence === 'resolved' ? '' : ' ~'}`);
+    return shown.join(', ') + (nodes.length > limit ? `, +${nodes.length - limit} more` : '');
+  };
+  lines.push(c.ancestors.length ? `extends/implements: ${refs(c.ancestors)}` : 'extends/implements: none');
+  lines.push(c.descendants.length ? `subtypes: ${refs(c.descendants)}` : 'subtypes: none');
+  if (c.members.length === 0) lines.push('members: none');
+  else {
+    lines.push(`members (${c.members.length}):`);
+    for (const m of c.members.slice(0, limit)) lines.push(`  ${m.kind} ${m.name}:${m.startLine}${m.signature ? ` ${shortSignature(m.signature)}` : ''}`);
+    if (c.members.length > limit) lines.push(`  +${c.members.length - limit} more`);
+  }
+  if (c.users.length === 0) lines.push('users: none');
+  else {
+    const byFile = new Map<string, ClassUser[]>();
+    for (const u of c.users) {
+      let l = byFile.get(u.symbol.file);
+      if (!l) byFile.set(u.symbol.file, (l = []));
+      l.push(u);
+    }
+    lines.push(`users (${c.users.length} in ${byFile.size} file(s); name:site-line, ~ fuzzy):`);
+    let shown = 0;
+    for (const [file, us] of byFile) {
+      if (shown >= limit) break;
+      const take = us.slice(0, limit - shown);
+      shown += take.length;
+      lines.push(`  ${file}: ${take.map((u) => `${nameOf(u.symbol)}:${u.line}${u.fuzzy ? ' ~' : ''}`).join(', ')}${take.length < us.length ? `, +${us.length - take.length}` : ''}`);
+    }
+    if (shown < c.users.length) lines.push(`  +${c.users.length - shown} more (raise limit)`);
+  }
+  return lines.join('\n');
+}
+
 export function createExecutors(deps: ExecutorDeps): Executors {
   const { store } = deps;
 
@@ -815,6 +903,27 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const sites = input.direction === 'callers' ? ' (file:line = call site)' : '';
       const total = groups.length === filtered.length ? '' : ` / ${filtered.length} call sites`;
       return `${groups.length} ${input.direction}${total} of ${r.sym.qualified || r.sym.name}${sites}:\n${body}${note}${hiddenNote}`;
+    },
+
+    async call_path(input) {
+      const r = await resolveOne(store, input.name, input.path);
+      if ('message' in r) return r.message;
+      const o = { depth: input.depth, limit: input.limit, includeFuzzy: input.includeFuzzy, includeTests: input.includeTests };
+      if (input.from) {
+        const f = await resolveOne(store, input.from, input.fromPath);
+        if ('message' in f) return f.message;
+        const res = await callPaths(store, f.sym, r.sym, o);
+        return renderCallPaths(res, input.depth);
+      }
+      return renderCallerTree(await callerTree(store, r.sym, o), input.depth);
+    },
+
+    async class_info(input) {
+      const r = await resolveOne(store, input.name, input.path);
+      if ('message' in r) return r.message;
+      const info = await classInfo(store, r.sym.id, input.depth, input.includeFuzzy);
+      if (!info) return `No symbol id for "${input.name}".`;
+      return renderClassInfo(info, input.limit);
     },
 
     async file_deps(input) {

@@ -76,6 +76,8 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   let seq = 0;
   /** Cursor-resolution generation: separate so a cursor move that resolves to nothing never aborts a draw. */
   let edSeq = 0;
+  /** `file:line:word` of the last cursor position that resolved to `current`: the same spot costs no query. */
+  let lastSpot = '';
 
   /** Resolve a webview-supplied workspace-relative path; undefined if it escapes the root. */
   const insideRoot = (root: string, file: string): vscode.Uri | undefined => {
@@ -140,18 +142,27 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
     const word = doc.getText(range);
     if (!IDENT.test(word)) return;
     const file = toPosix(path.relative(ws.root, doc.uri.fsPath));
+    // Same word on the same line as the last resolved move (caret nudged within it): nothing to requery.
+    const spot = `${doc.uri.toString()}:${position.line}:${range.start.character}:${word}`;
+    if (!explicit && current && !stale && spot === lastSpot) return;
     const my = ++edSeq;
     try {
       const hit = await resolveSymbolAt(ws.store, file, position.line + 1, word);
       if (my !== edSeq) return;
       if (hit) {
+        lastSpot = spot;
         await navigate({ ws: ws.name, id: hit.symbol.id });
         return;
       }
       const found = await ws.store.lookup(word);
       if (my !== edSeq) return;
       const cands = Array.isArray(found) ? found : found.candidates;
-      if (cands.length > 1 && offerChoices) {
+      if (cands.length === 1 && explicit) {
+        // A unique name the cursor could not be pinned to (e.g. an unresolved call): still worth drawing.
+        lastSpot = spot;
+        await navigate({ ws: ws.name, id: cands[0]!.id });
+      } else if (cands.length > 1 && offerChoices) {
+        lastSpot = '';
         post({ type: 'choices', word, total: cands.length, candidates: cands.slice(0, 24).map(slim) });
         current = undefined;
       } else if (explicit) {
@@ -223,6 +234,7 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
         if (current && typeof m.file === 'string' && isInt(m.line) && typeof m.name === 'string') await openAt(current.ws, m.file, m.line, m.name);
         return;
       case 'focus':
+        lastSpot = '';
         if (isInt(m.id)) await navigate({ ws: current?.ws ?? lastWs(), id: m.id });
         return;
       case 'expand': {
@@ -244,6 +256,7 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
         const to = m.type === 'back' ? fwd : back;
         const t = from.pop();
         if (!t) return;
+        lastSpot = '';
         if (current) to.push(current);
         current = t;
         await draw(t);

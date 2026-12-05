@@ -44,6 +44,14 @@ svg#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 #stage.hl .edge.on { opacity: 1; stroke-width: 2.6; stroke-dasharray: 7 4; animation: flow .7s linear infinite; }
 #stage.hl .node:not(.on), #stage.hl .pill { opacity: .42; }
 
+#ctx { display: none; flex-wrap: wrap; align-items: center; gap: 5px; padding: 3px 10px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); }
+#ctx.show { display: flex; }
+#ctx .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 9px; cursor: pointer; color: var(--fg);
+  background: color-mix(in srgb, var(--k) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--k) 45%, transparent); }
+#ctx .chip:hover { background: color-mix(in srgb, var(--k) 32%, var(--bg)); }
+#ctx .chip.fz { border-style: dashed; }
+#ctx .chip:focus-visible { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); }
+
 .hdr { position: absolute; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 11px;
   font-weight: 700; color: #fff; background: var(--h); white-space: nowrap; box-shadow: 0 1px 6px color-mix(in srgb, var(--h) 40%, transparent); }
 .hdr b { background: rgba(255,255,255,.25); border-radius: 8px; padding: 0 6px; font-size: 11px; }
@@ -225,6 +233,7 @@ const SCRIPT = String.raw`
     stage.innerHTML = '<svg id="edges" width="' + L.w + '" height="' + L.h + '"><defs>' + markers + '</defs>' + svg + '</svg>' + html;
     stage.style.width = L.w + 'px'; stage.style.height = L.h + 'px';
     applyZoom();
+    ctxBar();
     legend(used);
     if (scrollToCenter) {
       var c = pos.c;
@@ -244,7 +253,20 @@ const SCRIPT = String.raw`
       return '<span><i class="' + (r === 'implements' ? 'dash' : '') + '" style="border-color:var(--r-' + r + ')"></i>' + names[r] + '</span>';
     }).join('');
   }
-  function message(html) { stage.innerHTML = ''; sizer.style.width = '0'; sizer.style.height = '0'; msg.innerHTML = '<div class="card">' + html + '</div>'; msg.className = 'show'; $('legend').innerHTML = ''; }
+  function chip(id, name, kind, fz) { var k = kindOf(kind); return '<span class="chip' + (fz ? ' fz' : '') + '" tabindex="0" role="button" data-id="' + id + '" style="--k:' + k[1] + '" title="' + esc(kind + (fz ? ' (fuzzy: name-only match)' : '') + ' · click to center') + '">' + esc(name) + (fz ? ' ?' : '') + '</span>'; }
+  function ctxBar() {
+    var o = G && G.owner, el = $('ctx');
+    if (!o) { el.className = ''; el.innerHTML = ''; return; }
+    var h = 'in ' + chip(o.id, o.qualified && o.qualified.length <= 30 ? o.qualified : o.name, o.kind, false);
+    var ext = o.bases.filter(function (b) { return b.rel === 'extends'; }), imp = o.bases.filter(function (b) { return b.rel === 'implements'; });
+    if (ext.length) h += ' extends ' + ext.map(function (b) { return chip(b.id, b.name, b.kind, b.fuzzy); }).join(' ');
+    if (imp.length) h += ' implements ' + imp.map(function (b) { return chip(b.id, b.name, b.kind, b.fuzzy); }).join(' ');
+    if (o.moreBases) h += ' +' + o.moreBases + ' more';
+    el.innerHTML = h; el.className = 'show';
+  }
+  document.getElementById('ctx').addEventListener('click', function (ev) { var c = ev.target.closest('.chip'); if (c) post({ type: 'focus', id: +c.getAttribute('data-id') }); });
+  document.getElementById('ctx').addEventListener('keydown', function (ev) { var c = ev.target.closest('.chip'); if (c && (ev.key === 'Enter' || ev.key === ' ')) { c.click(); ev.preventDefault(); } });
+  function message(html) { stage.innerHTML = ''; $('ctx').className = ''; sizer.style.width = '0'; sizer.style.height = '0'; msg.innerHTML = '<div class="card">' + html + '</div>'; msg.className = 'show'; $('legend').innerHTML = ''; }
   function welcome(text) {
     message('<div class="spark">✦</div><h2>' + esc(text || 'Click a function, type or variable in the editor') + '</h2>' +
       '<div>PAiRS draws who depends on it on the left and what it depends on on the right.</div>' +
@@ -436,6 +458,7 @@ export function relationsHtml(nonce: string, cspSource: string): string {
   </span>
   <span class="legend" id="legend"></span>
 </div>
+<div id="ctx" aria-label="Enclosing type"></div>
 <div id="wrap"><div id="sizer"><div id="stage"></div></div><div id="msg" aria-live="polite"></div></div>
 <script nonce="${attr(nonce)}">${SCRIPT}</script>
 </body>
