@@ -57,6 +57,21 @@ interface IndexEntry {
   name: string;
   qualified: string;
   path: string;
+  /** Declared-type text for a `field` symbol (`": Foo"`), else null. Used to chase a multi-hop receiver path (Step T2). */
+  signature: string | null;
+  /**
+   * True when this symbol is a METHOD declared directly on an `interface`
+   * (not a class) — i.e. a signature, not an implementation (Step T2). Rung
+   * 0.5 (declared receiver type) already resolves calls through these when
+   * the receiver's type is known, so they must NOT also compete in Rung 3's
+   * untyped bare-name fallback: an interface can have many implementers, so
+   * "this interface declares a `get` method" says nothing about which
+   * concrete `get` an untyped call meant, and indexing interface methods at
+   * all (needed for Rung 0.5) was inflating Rung 3's ambiguity for common
+   * names (`get`, `open`, `stats`, ...) that used to resolve cleanly against
+   * the sole concrete implementation.
+   */
+  isInterfaceMethod: boolean;
 }
 
 /**
@@ -78,6 +93,10 @@ interface SymbolIndex {
   qualifiedById: Map<number, string>;
   /** id → declaring file path (interned: one string per file), for the confidence gate and path probes. */
   pathById: Map<number, string>;
+  /** id → signature (declared-type text for a `field`), for chasing a multi-hop receiver path (Step T2). */
+  signatureById: Map<number, string | null>;
+  /** Method ids declared on an `interface` rather than a class — excluded from Rung 3's untyped bare-name fallback (Step T2; see IndexEntry.isInterfaceMethod). */
+  interfaceMethodIds: Set<number>;
   /** file path → that file's module symbol id (module symbols stay out of the name maps). */
   moduleIdByPath: Map<string, number>;
 }
@@ -135,7 +154,7 @@ const SYMBOL_COLS = `s.id AS id, s.fileId AS fileId, s.file AS file, s.name AS n
 const ID_CHUNK = 500;
 /** PendingRef rows decided and written per transaction in resolvePending's full pass. */
 const PENDING_CHUNK = 5000;
-const PENDING_COLS = `id, fileId, fromSymbolId, name, qualifiedName, kind, line, methodCall, selfReceiver, receiverType, inTest`;
+const PENDING_COLS = `id, fileId, fromSymbolId, name, qualifiedName, kind, line, methodCall, selfReceiver, receiverType, receiverPath, inTest`;
 
 /** `LIKE ? ESCAPE '\\'` pattern for a literal path prefix: `_` and `%` in a path are not wildcards. */
 function likePrefix(prefix: string): string {
@@ -288,6 +307,8 @@ export class SqliteCodeStore implements CodeStore {
     push(idx.byName, e.name, e.id);
     idx.qualifiedById.set(e.id, e.qualified);
     idx.pathById.set(e.id, e.path);
+    idx.signatureById.set(e.id, e.signature);
+    if (e.isInterfaceMethod) idx.interfaceMethodIds.add(e.id);
     const segs = e.qualified.split('::');
     for (let i = 1; i < segs.length; i++) push(idx.byQualifiedSuffix, segs.slice(i).join('::'), e.id);
   }
@@ -321,6 +342,8 @@ export class SqliteCodeStore implements CodeStore {
       prune(idx.byName, e.name);
       idx.qualifiedById.delete(e.id);
       idx.pathById.delete(e.id);
+      idx.signatureById.delete(e.id);
+      idx.interfaceMethodIds.delete(e.id);
       const segs = e.qualified.split('::');
       for (let i = 1; i < segs.length; i++) prune(idx.byQualifiedSuffix, segs.slice(i).join('::'));
     }
@@ -343,6 +366,8 @@ export class SqliteCodeStore implements CodeStore {
       byQualifiedSuffix: new Map(),
       qualifiedById: new Map(),
       pathById: new Map(),
+      signatureById: new Map(),
+      interfaceMethodIds: new Set(),
       moduleIdByPath: new Map(),
     };
     // Every row of a file carries its own copy of the path string; intern them
@@ -354,12 +379,19 @@ export class SqliteCodeStore implements CodeStore {
       paths.set(p, p);
       return p;
     };
-    for (const r of this.stmt(`SELECT id, name, qualified, file FROM Symbol WHERE kind <> 'module'`).iterate()) {
+    for (const r of this.all(
+      `SELECT s.id AS id, s.name AS name, s.qualified AS qualified, s.file AS file, s.signature AS signature,
+              (s.kind = 'method' AND p.kind = 'interface') AS isInterfaceMethod
+       FROM Symbol s LEFT JOIN Symbol p ON p.id = s.parentId
+       WHERE s.kind <> 'module'`
+    )) {
       SqliteCodeStore.indexAdd(idx, {
         id: Number(r.id),
         name: String(r.name),
         qualified: String(r.qualified ?? ''),
         path: intern(String(r.file)),
+        signature: (r.signature as string | null) ?? null,
+        isInterfaceMethod: Boolean(r.isInterfaceMethod),
       });
     }
     // Module symbols: kept out of the name maps (they'd pollute every bare-name
@@ -556,11 +588,14 @@ export class SqliteCodeStore implements CodeStore {
           if (i === 0) this.symbolIndex!.moduleIdByPath.set(extraction.path, indexToId[i]!);
           return;
         }
+        const parentSym = sym.parentIndex !== null && sym.parentIndex !== undefined ? extraction.symbols[sym.parentIndex] : undefined;
         SqliteCodeStore.indexAdd(this.symbolIndex!, {
           id: indexToId[i]!,
           name: sym.name,
           qualified: sym.qualified,
           path: extraction.path,
+          signature: sym.signature,
+          isInterfaceMethod: sym.kind === 'method' && parentSym?.kind === 'interface',
         });
       });
     }
@@ -607,7 +642,9 @@ export class SqliteCodeStore implements CodeStore {
         externalNames,
         ref.selfReceiver ?? false,
         callerQualified,
-        ref.receiverType ?? null
+        ref.receiverType ?? null,
+        false,
+        ref.receiverPath ?? null
       );
       if (resolved === 'unresolved') {
         pending.push(ref);
@@ -651,8 +688,8 @@ export class SqliteCodeStore implements CodeStore {
 
     if (pending.length > 0) {
       const insPending = this.stmt(
-        `INSERT INTO PendingRef(fileId, fromSymbolId, name, qualifiedName, kind, line, methodCall, selfReceiver, receiverType, inTest)
-         VALUES(?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO PendingRef(fileId, fromSymbolId, name, qualifiedName, kind, line, methodCall, selfReceiver, receiverType, receiverPath, inTest)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`
       );
       for (const ref of pending) {
         insPending.run(
@@ -665,6 +702,7 @@ export class SqliteCodeStore implements CodeStore {
           ref.methodCall === true ? 1 : 0,
           ref.selfReceiver === true ? 1 : 0,
           ref.receiverType ?? null,
+          ref.receiverPath && ref.receiverPath.length > 0 ? JSON.stringify(ref.receiverPath) : null,
           testFlag(ref.inTest)
         );
       }
@@ -788,7 +826,14 @@ export class SqliteCodeStore implements CodeStore {
      * wrongly `resolved` edge is never revisited. Both the Step 2.1
      * uniqueness gate and the Step 2.3 declared-type rung below require this.
      */
-    fullPass = false
+    fullPass = false,
+    /**
+     * TypeScript/JavaScript only (Step T2): additional field hops between
+     * `receiverType` and the call — see RawRef.receiverPath. Walked in Rung
+     * 0.5 by chasing each field's own declared type before doing the final
+     * member lookup; null/empty for a direct one-hop receiver.
+     */
+    receiverPath: string[] | null = null
   ): { ids: number[]; confidence: 'resolved' | 'fuzzy' } | 'unresolved' {
     const idx = this.loadSymbolIndex();
 
@@ -895,9 +940,61 @@ export class SqliteCodeStore implements CodeStore {
     // parallel inline pass, "type known" / "type has no such member" are both
     // unreliable: the type's own file may simply not have indexed yet.
     if (methodCall && receiverType && fullPass) {
-      const typeKnown = idx.byQualified.has(receiverType) || idx.byName.has(receiverType);
+      // Walk any additional field hops (Step T2: `this.deps.store.stats()` —
+      // receiverType is `IndexerDeps`, receiverPath is `["store"]`) before
+      // the final member lookup below. Each hop looks up ONE field on the
+      // current type and advances to that field's own declared type, parsed
+      // off its `signature` text (`": CodeStore"` → `CodeStore`). Any broken
+      // link — the type isn't indexed, the field doesn't exist, the field's
+      // type wasn't written or isn't a plain identifier (union/generic/`any`)
+      // — aborts the walk as unresolved rather than guessing: a wrong hop
+      // here would misroute the whole chain onto an unrelated type.
+      let currentType: string | null = receiverType;
+
+      // Deferred static-factory type (Step T2 follow-on): extraction couldn't
+      // resolve `const store = await SqliteCodeStore.open(...)`'s type
+      // itself (SqliteCodeStore may live in another file), so it left a
+      // `call:Object.method` sentinel instead. Now that the full workspace
+      // index exists, look `Object.method` up and read its return type off
+      // the stored signature text (`"(...): Promise<SqliteCodeStore>"` or
+      // `"(...): SqliteCodeStore"`). Only a bare identifier return type is
+      // trusted — a union/generic/`any` return, or a target that isn't
+      // indexed, or isn't a method/function, aborts to unresolved rather than
+      // guessing.
+      if (currentType.startsWith('call:')) {
+        const callee = currentType.slice('call:'.length);
+        const calleeIds = idx.byQualified.get(callee);
+        if (!calleeIds || calleeIds.length !== 1) {
+          currentType = null;
+        } else {
+          const sig = idx.signatureById.get(calleeIds[0]!) ?? null;
+          const retMatch = sig ? /\):\s*(.+)$/.exec(sig) : null;
+          const retText = retMatch ? retMatch[1]!.trim() : null;
+          const bare = retText ? /^(?:Promise<)?([A-Za-z_$][A-Za-z0-9_$]*)>?$/.exec(retText) : null;
+          currentType = bare ? bare[1]! : null;
+        }
+      }
+      for (const hop of receiverPath ?? []) {
+        if (currentType === null) break;
+        const fieldCandidates = idx.byQualified.get(`${currentType}.${hop}`);
+        if (!fieldCandidates || fieldCandidates.length !== 1) {
+          currentType = null;
+          break;
+        }
+        const sig = idx.signatureById.get(fieldCandidates[0]!) ?? null;
+        // Field signature text is the raw `type_annotation` node (`: Foo`,
+        // possibly with surrounding whitespace) — strip the colon, then
+        // require the remainder to be one bare identifier. Anything else
+        // (`Foo<Bar>`, `Foo | Bar`, `Foo[]`) is exactly the ambiguous-type
+        // case the task calls out to leave fuzzy rather than guess through.
+        const m = sig ? /^\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*$/.exec(sig) : null;
+        currentType = m ? m[1]! : null;
+      }
+      if (currentType === null) return 'unresolved';
+
+      const typeKnown = idx.byQualified.has(currentType) || idx.byName.has(currentType);
       if (typeKnown) {
-        const candidates = idx.byQualified.get(`${receiverType}.${name}`);
+        const candidates = idx.byQualified.get(`${currentType}.${name}`);
         if (candidates !== undefined) {
           return { ids: [...candidates], confidence: candidates.length === 1 ? 'resolved' : 'fuzzy' };
         }
@@ -973,11 +1070,27 @@ export class SqliteCodeStore implements CodeStore {
     // Same for Zod's `z.string()`/`z.number()` against Parser.string/number.
     if (externalNames?.has(name)) return 'unresolved';
 
+    // Rung 3: bare refs, workspace-wide. Interface-declared methods are
+    // filtered out of the METHOD-call candidate set here (Step T2 follow-on):
+    // Rung 0.5 above already resolves a typed receiver straight through an
+    // interface method via `byQualified`, so by the time a method call
+    // reaches this untyped fallback, only a CONCRETE implementation is a
+    // plausible target — a bare `x.get()` with no known receiver type is
+    // guessing at *some* class's `get`, and an interface's own `get` (a
+    // signature with no body, potentially several implementers) is not a
+    // real candidate among those guesses. Without this, indexing interface
+    // methods at all (needed for Rung 0.5) inflated this fallback's ambiguity
+    // for common names (`get`, `open`, `stats`, ...) that previously had only
+    // the concrete method as a candidate. Non-method refs (values, types) are
+    // unaffected — this filter only applies when methodCall is true.
+    const dropInterfaceMethods = (ids: number[]): number[] =>
+      methodCall ? ids.filter((id) => !idx.interfaceMethodIds.has(id)) : ids;
+
     // Rung 3: bare refs, workspace-wide.
-    const byQualified = idx.byQualified.get(name);
-    if (byQualified) return gate({ ids: [...byQualified], confidence: byQualified.length === 1 ? 'resolved' : 'fuzzy' });
-    const byName = idx.byName.get(name);
-    if (byName) return gate({ ids: [...byName], confidence: byName.length === 1 ? 'resolved' : 'fuzzy' });
+    const byQualified = dropInterfaceMethods(idx.byQualified.get(name) ?? []);
+    if (byQualified.length > 0) return gate({ ids: byQualified, confidence: byQualified.length === 1 ? 'resolved' : 'fuzzy' });
+    const byName = dropInterfaceMethods(idx.byName.get(name) ?? []);
+    if (byName.length > 0) return gate({ ids: byName, confidence: byName.length === 1 ? 'resolved' : 'fuzzy' });
     return 'unresolved';
   }
 
@@ -1119,7 +1232,8 @@ export class SqliteCodeStore implements CodeStore {
           Boolean(r.selfReceiver),
           callerQualified,
           r.receiverType ? String(r.receiverType) : null,
-          true
+          true,
+          r.receiverPath ? (JSON.parse(String(r.receiverPath)) as string[]) : null
         );
         if (resolved === 'unresolved') {
           // Full-index pass: every file has declared, so this names something

@@ -105,9 +105,17 @@ function stripCommentMarkers(text: string): string {
     .trim();
 }
 
-function buildSignature(paramsText: string | null, retText: string | null): string | null {
+/**
+ * `isCallable` distinguishes a function/method (params default to `'()'`
+ * when the query captured no `@params` — a real zero-arg parameter list)
+ * from a field/property (no params exist at all — `paramsText` is always
+ * null there, and defaulting it to `'()'` would corrupt a field's `": Foo"`
+ * signature into `"(): Foo"`, which breaks receiver-type inference's
+ * regex-based type extraction from a field's stored signature; Step T2).
+ */
+function buildSignature(paramsText: string | null, retText: string | null, isCallable: boolean): string | null {
   if (!paramsText && !retText) return null;
-  const params = paramsText ?? '()';
+  const params = paramsText ?? (isCallable ? '()' : '');
   return retText ? `${params}${retText}` : params;
 }
 
@@ -169,35 +177,82 @@ function isSelfReceiverMemberAccess(node: Node): boolean {
   return receiver.type === 'identifier' && /^(this|self|Self|cls)$/.test(receiver.text);
 }
 
+/** `type_annotation` wraps `: Foo` — its one named child is the type node. */
+function typeAnnotationName(typeAnnotation: Node | null): string | null {
+  if (!typeAnnotation) return null;
+  const typeNode = typeAnnotation.namedChild(0);
+  if (!typeNode || typeNode.type !== 'type_identifier') return null;
+  return typeNode.text;
+}
+
 /**
- * TypeScript/JavaScript only (grammar `typescript`): the declared type name
- * of a `member_expression` call's receiver, when the receiver is a bare
- * identifier bound as a parameter or a `const`/`let` with a written type
- * annotation somewhere in an enclosing scope — `function f(x: Widget) {
- * x.foo() }` or `const w: Widget = ...; w.foo()`. Returns null for anything
- * else (untyped bindings, property chains, `any`/generic-looking names),
- * since those give the resolver no more evidence than a bare method call.
+ * TypeScript/JavaScript only (grammar `typescript`): the declared type of a
+ * `member_expression` call's receiver, plus any extra field hops beyond the
+ * first (Step T2's `receiverPath` — see types.ts).
  *
- * Walks outward through enclosing block/function scopes rather than doing a
- * whole-file scope analysis — good enough for the common case (the
- * declaration lives in the same function or an ancestor) without building a
- * real symbol table.
+ * Handles two receiver shapes, each of which can carry further `.field`
+ * hops between the root and the call itself:
+ *  - a bare identifier root, bound as a parameter or a `const`/`let` with a
+ *    written type annotation (or, failing that, a `new Foo(...)`
+ *    initializer) somewhere in an enclosing scope — `function f(x: Widget) {
+ *    x.foo() }`, `const w: Widget = ...; w.foo()`, `const q = new
+ *    WatchQueue(); q.dispose()`, or `activeWs.indexer.stats()` where
+ *    `activeWs`'s type is locally known.
+ *  - `this` as the root — `this.store.stats()`, `this.deps.store.stats()` —
+ *    resolved against the enclosing class's own field/constructor-
+ *    parameter-property declarations (same file, so no cross-file lookup
+ *    needed for the FIRST hop; later hops are field-type chases the
+ *    resolver performs once the full workspace index exists).
+ *
+ * Returns null for anything else (untyped bindings, a root that is some
+ * other kind of expression, `any`/generic-looking names), since those give
+ * the resolver no more evidence than a bare method call.
  */
-function tsReceiverDeclaredType(node: Node): string | null {
+function tsReceiverTypeAndPath(node: Node): { receiverType: string; receiverPath: string[] } | null {
   const parent = node.parent;
   if (!parent) return null;
-  const receiver = parent.childForFieldName('object');
-  if (!receiver || receiver.type !== 'identifier') return null;
+  let receiver = parent.childForFieldName('object');
+  if (!receiver) return null;
+
+  // Walk the `.field` chain outward from the call, collecting each hop's
+  // property name, until hitting the chain's root (`this` or a bare
+  // identifier). `path` accumulates innermost-first, so it's reversed once
+  // the root is found to read outermost-first (declaration order).
+  const path: string[] = [];
+  while (receiver.type === 'member_expression') {
+    const prop = receiver.childForFieldName('property');
+    if (prop?.type !== 'property_identifier') return null;
+    path.push(prop.text);
+    const next = receiver.childForFieldName('object');
+    if (!next) return null;
+    receiver = next;
+  }
+  path.reverse();
+
+  if (receiver.type === 'this') {
+    if (path.length === 0) return null; // bare `this.method()` — selfReceiver handles it, not receiverType.
+    const [first, ...rest] = path as [string, ...string[]];
+    const fieldType = tsThisFieldType(receiver, first);
+    if (!fieldType) return null;
+    return { receiverType: fieldType, receiverPath: rest };
+  }
+
+  if (receiver.type !== 'identifier') return null;
   const receiverName = receiver.text;
+  const rootType = tsLocalDeclaredType(node, receiverName);
+  if (!rootType) return null;
+  return { receiverType: rootType, receiverPath: path };
+}
 
-  const typeNameOf = (typeAnnotation: Node | null): string | null => {
-    if (!typeAnnotation) return null;
-    // `type_annotation` wraps `: Foo` — its one named child is the type node.
-    const typeNode = typeAnnotation.namedChild(0);
-    if (!typeNode || typeNode.type !== 'type_identifier') return null;
-    return typeNode.text;
-  };
-
+/**
+ * The declared type of a bare local identifier (`receiverName`), read off a
+ * typed parameter or `const`/`let` in an enclosing scope. Walks outward
+ * through enclosing block/function scopes rather than doing a whole-file
+ * scope analysis — good enough for the common case (the declaration lives
+ * in the same function or an ancestor) without building a real symbol
+ * table.
+ */
+function tsLocalDeclaredType(node: Node, receiverName: string): string | null {
   // Function-like node types across the grammar's several call shapes
   // (declarations, arrow functions, methods, function expressions).
   const isFunctionLike = (n: Node): boolean =>
@@ -215,7 +270,7 @@ function tsReceiverDeclaredType(node: Node): string | null {
         if (!param) continue;
         const pat = param.childForFieldName('pattern');
         if (pat?.type === 'identifier' && pat.text === receiverName) {
-          const t = typeNameOf(param.childForFieldName('type'));
+          const t = typeAnnotationName(param.childForFieldName('type'));
           if (t) return t;
         }
       }
@@ -224,7 +279,7 @@ function tsReceiverDeclaredType(node: Node): string | null {
     // sibling statement earlier in the block, not an ancestor of the call
     // node, so this needs a subtree scan rather than another parent walk.
     const body = scope.childForFieldName('body') ?? scope;
-    const found = findVariableDeclaratorType(body, receiverName, typeNameOf);
+    const found = findVariableDeclaratorType(body, receiverName, typeAnnotationName);
     if (found) return found;
   }
   // No local binding: a capitalised bare identifier receiver (`Cls.method()`) is
@@ -259,7 +314,75 @@ function isTypeReferenceNoise(node: Node): boolean {
   return /^(extends_type_clause|implements_clause|extends_clause|class_heritage)$/.test(parent.type);
 }
 
-/** Depth-first search for a `variable_declarator` binding `name` with a written type annotation. */
+/**
+ * `this.field` receiver type, resolved against the enclosing class's own
+ * declarations in THIS file — ordinary `public_field_definition`s and TS
+ * constructor parameter properties alike. Only ever looks at the nearest
+ * enclosing `class_declaration`; a field inherited from a base class isn't
+ * visible here and correctly falls through to fuzzy (its type may live in
+ * another file, or may not exist at all if the subclass shadows it).
+ *
+ * `fieldNameOverride` is set for the two-hop `this.field.method()` shape,
+ * where the field being typed (`field`) isn't the direct property of
+ * `thisNode`'s own parent — the caller has already walked past one more
+ * `member_expression` to find it.
+ */
+function tsThisFieldType(thisNode: Node, fieldNameOverride: string | null): string | null {
+  let fieldName = fieldNameOverride;
+  if (fieldName === null) {
+    const memberExpr = thisNode.parent; // member_expression: object=this, property=<field>
+    if (!memberExpr) return null;
+    const fieldNode = memberExpr.childForFieldName('property');
+    if (!fieldNode || fieldNode.type !== 'property_identifier') return null;
+    fieldName = fieldNode.text;
+  }
+
+  let classBody: Node | null = null;
+  for (let n: Node | null = thisNode.parent; n !== null; n = n.parent) {
+    if (n.type === 'class_declaration' || n.type === 'class') {
+      classBody = n.childForFieldName('body');
+      break;
+    }
+  }
+  if (!classBody) return null;
+
+  for (const member of classBody.namedChildren) {
+    if (!member) continue;
+    if (member.type === 'public_field_definition') {
+      const nameNode = member.childForFieldName('name');
+      if (nameNode?.text === fieldName) {
+        const t = typeAnnotationName(member.childForFieldName('type'));
+        if (t) return t;
+      }
+      continue;
+    }
+    if (member.type !== 'method_definition') continue;
+    const nameNode = member.childForFieldName('name');
+    if (nameNode?.text !== 'constructor') continue;
+    const params = member.childForFieldName('parameters');
+    if (!params) continue;
+    for (const param of params.namedChildren) {
+      if (!param || param.type !== 'required_parameter') continue;
+      const hasModifier =
+        param.namedChildren.some((c) => c?.type === 'accessibility_modifier') ||
+        param.children.some((c) => c?.type === 'readonly' || c?.type === 'accessibility_modifier');
+      if (!hasModifier) continue;
+      const pat = param.childForFieldName('pattern');
+      if (pat?.type === 'identifier' && pat.text === fieldName) {
+        const t = typeAnnotationName(param.childForFieldName('type'));
+        if (t) return t;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Depth-first search for a `variable_declarator` binding `name`, returning its declared
+ * type: from a written annotation (via `typeNameOf`) if there is one, else (Step T2) from a
+ * `new Foo(...)` initializer, since `const q = new WatchQueue()` pins `q`'s static type as
+ * precisely as an annotation would without anyone having to write one.
+ */
 function findVariableDeclaratorType(
   root: Node,
   name: string,
@@ -270,6 +393,34 @@ function findVariableDeclaratorType(
     if (declName?.type === 'identifier' && declName.text === name) {
       const t = typeNameOf(root.childForFieldName('type'));
       if (t) return t;
+      let value = root.childForFieldName('value');
+      if (value?.type === 'await_expression') value = value.namedChild(0);
+      if (value?.type === 'new_expression') {
+        const ctor = value.childForFieldName('constructor');
+        if (ctor?.type === 'identifier') return ctor.text;
+      }
+      // `const store = await SqliteCodeStore.open(...)` — a call through a
+      // static-looking qualified name (Capitalized object, e.g. a class).
+      // The object's own declared type isn't known here (it may live in
+      // another file), so this can't be resolved to a bare type name during
+      // extraction. Instead it's deferred with a `call:` sentinel that only
+      // the resolver's Rung 0.5 (which has the full workspace index) can
+      // chase, by looking up `Object.method`'s stored signature and reading
+      // off its return type — see resolveOneRef's `resolveDeferredCallType`.
+      // Deliberately narrow: only a bare `Identifier.method(...)` call whose
+      // object starts with an uppercase letter (the class/static-factory
+      // convention), never a general expression — anything else stays fuzzy
+      // rather than risk guessing.
+      if (value?.type === 'call_expression') {
+        const fn = value.childForFieldName('function');
+        if (fn?.type === 'member_expression') {
+          const obj = fn.childForFieldName('object');
+          const prop = fn.childForFieldName('property');
+          if (obj?.type === 'identifier' && /^[A-Z]/.test(obj.text) && prop?.type === 'property_identifier') {
+            return `call:${obj.text}.${prop.text}`;
+          }
+        }
+      }
     }
   }
   for (const child of root.namedChildren) {
@@ -388,7 +539,7 @@ export class ExtractorImpl implements Extractor {
           lang: loaded.lang,
           startLine: def.node.startPosition.row + 1,
           endLine: def.node.endPosition.row + 1,
-          signature: buildSignature(def.paramsText, def.retText),
+          signature: buildSignature(def.paramsText, def.retText, def.kind !== 'field'),
           doc: def.docText ? stripCommentMarkers(def.docText) : null,
           exported: def.exported || standaloneExportedNames.has(def.name),
           parentIndex,
@@ -399,7 +550,62 @@ export class ExtractorImpl implements Extractor {
         stack.push({ def, index, qualified });
       }
 
-      // Test regions: `#[cfg(test)]`-attributed mods (or the conventional
+      // TypeScript constructor parameter properties (`constructor(private
+      // store: CodeStore)`) are implicit class fields — the modifier makes
+      // the parameter both a constructor arg AND an assigned `this.store`
+      // field, but the grammar never emits a separate field node for them,
+      // so the def-query pass above never sees them. Without this, `store`'s
+      // declared type is invisible to receiver-type inference and every
+      // `this.store.m()` / `store.m()` call stays capped at fuzzy — this was
+      // the single largest source of the `applyExtraction`/`extract` fuzzy
+      // pile-up (T2). Synthesized as `field` symbols qualified under the
+      // ENCLOSING CLASS (not the constructor) so they land at
+      // `Class.store`, matching where an ordinary `public_field_definition`
+      // would qualify and what the resolver's Rung 0.5 (`${receiverType}.${name}`)
+      // looks up.
+      if (loaded.lang === 'typescript' || loaded.lang === 'javascript') {
+        const sep = QUALIFIER_SEP[loaded.lang];
+        for (const classDef of defs) {
+          if (classDef.kind !== 'class' || classDef.scope) continue;
+          const classIndex = nodeIdToIndex.get(classDef.node.id);
+          if (classIndex === undefined) continue;
+          const classQualified = extraction.symbols[classIndex]!.qualified;
+          const classBody = classDef.node.childForFieldName('body');
+          if (!classBody) continue;
+          for (const member of classBody.namedChildren) {
+            if (!member || member.type !== 'method_definition') continue;
+            const nameNode = member.childForFieldName('name');
+            if (nameNode?.text !== 'constructor') continue;
+            const params = member.childForFieldName('parameters');
+            if (!params) continue;
+            for (const param of params.namedChildren) {
+              if (!param || param.type !== 'required_parameter') continue;
+              const hasModifier =
+                param.namedChildren.some((c) => c?.type === 'accessibility_modifier') ||
+                param.children.some((c) => c?.type === 'readonly' || c?.type === 'accessibility_modifier');
+              if (!hasModifier) continue;
+              const pat = param.childForFieldName('pattern');
+              if (pat?.type !== 'identifier') continue;
+              const typeAnn = param.childForFieldName('type');
+              const symbol: NewSymbol = {
+                name: pat.text,
+                qualified: `${classQualified}${sep}${pat.text}`,
+                kind: 'field',
+                lang: loaded.lang,
+                startLine: param.startPosition.row + 1,
+                endLine: param.endPosition.row + 1,
+                signature: typeAnn ? typeAnn.text : null,
+                doc: null,
+                exported: false,
+                parentIndex: classIndex,
+              };
+              extraction.symbols.push(symbol);
+            }
+          }
+        }
+      }
+
+      // Test regions: `#[cfg(test)]`-attributed mods `#[cfg(test)]`-attributed mods (or the conventional
       // `mod tests`) and `#[test]`-attributed fns. References/uses inside them
       // are flagged inTest so architectural rules can exclude them — a core
       // unit test calling the real sim integrator is deliberate, not a
@@ -498,6 +704,9 @@ export class ExtractorImpl implements Extractor {
           seenTypeRefs.add(key);
         }
 
+        const receiverInfo =
+          loaded.lang === 'typescript' && ref.node.type === 'property_identifier' ? tsReceiverTypeAndPath(ref.node) : null;
+
         extraction.refs.push({
           fromIndex: enclosing,
           name: bare,
@@ -522,14 +731,14 @@ export class ExtractorImpl implements Extractor {
           // query captures only the property identifier and the receiver has
           // to be read off the CST instead (see isSelfReceiverMemberAccess).
           selfReceiver: SELF_RECEIVER_RE.test(ref.name) || isSelfReceiverMemberAccess(ref.node),
-          // TypeScript only (Step 2.3): the receiver's declared type, when it
-          // can be read off a typed parameter or const/let in an enclosing
+          // TypeScript only (Step 2.3, extended by Step T2): the receiver's
+          // declared type, when it can be read off a typed parameter,
+          // const/let, `new` initializer, or class field in an enclosing
           // scope — lets the resolver look the method up on that type
           // directly instead of capping at the workspace-wide name ladder.
-          receiverType:
-            loaded.lang === 'typescript' && ref.node.type === 'property_identifier'
-              ? (tsReceiverDeclaredType(ref.node) ?? undefined)
-              : undefined,
+          // `receiverPath` carries any further field hops (see types.ts).
+          receiverType: receiverInfo?.receiverType,
+          receiverPath: receiverInfo && receiverInfo.receiverPath.length > 0 ? receiverInfo.receiverPath : undefined,
           inTest: inTestRegion(ref.node),
         });
       }

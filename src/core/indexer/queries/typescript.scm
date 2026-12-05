@@ -55,6 +55,39 @@
     type: (type_annotation)? @ret) @def.field
 )
 
+; INTERFACE property members only — receiver-type inference (Step T2) needs
+; `Interface.field`'s declared type indexed the same way a class field is, so
+; a call through an interface-typed receiver (`store: CodeStore` param,
+; `store.applyExtraction()`) can look the method up on CodeStore directly
+; instead of capping at the bare-name ladder.
+;
+; Deliberately scoped to `interface_body`, NOT the bare `property_signature`
+; node type: that node shape is reused for ANY inline type-literal
+; (`Array<{ from: string; to: string }>`, `type X = { a: number }`), and
+; capturing those too flooded the global name index with generic-name field
+; symbols (`from`, `to`, `get`) that then made unrelated bare-name calls
+; (`Array.from(...)`, `Map.get(...)`) ambiguous at the Rung 3 fallback —
+; regressed fuzzyRate from 0.24 to 0.39 before this scoping fix.
+(interface_body
+  (property_signature
+    name: (property_identifier) @name
+    type: (type_annotation)? @ret) @def.field
+)
+
+; INTERFACE method members (`applyExtraction(x): Promise<Y>;`) — these parse
+; as method_signature, not property_signature, so without this pattern an
+; interface never gets a symbol for its own methods at all and
+; `store.applyExtraction()` (receiver type CodeStore) can never resolve, no
+; matter how good the receiver-type inference is. Same interface_body scoping
+; as above, for the same reason (object_type/type-literal method shapes would
+; otherwise pollute the global name index too).
+(interface_body
+  (method_signature
+    name: (property_identifier) @name
+    parameters: (formal_parameters) @params
+    return_type: (type_annotation)? @ret) @def.method
+)
+
 (
   (comment)? @doc
   .

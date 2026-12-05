@@ -36,11 +36,19 @@ const QUERIES_DIR = path.join(__dirname, '..', 'core', 'indexer', 'queries');
 // declared-receiver-type resolution): fuzzyRate 0.28, unresolvedRatio 0.62.
 // Prior baseline (before this session's resolver work): fuzzyRate 0.4934.
 //
-// 2026-12-05: raised from 0.28. Calls such as `map.get()` had been counted as
-// `resolved` onto the one workspace method of that name (SqliteCodeStore.get
-// alone drew ~270); built-in member names on unknown receivers are now fuzzy.
+// Re-measured 2026-12-05 on main with Step T2 merged (receiver-type inference
+// for interface-typed receivers, constructor parameter properties, `new Foo()`
+// locals, and `const x = await Static.factory()` return types):
+// fuzzyRate 0.3216, unresolvedRatio 0.5330.
+// Fuzzy: ceiling stays at 0.33 — the 2026-12-05 raise above (built-in member
+// names on unknown receivers are now fuzzy) is unchanged by T2.
+// Unresolved: lowered 0.62 -> 0.54. Interface methods are now indexed, so
+// typed-receiver calls resolve onto the interface member instead of parking.
+// 2026-12-05: raised from 0.28 on main. Calls such as `map.get()` had been
+// counted as `resolved` onto the one workspace method of that name; built-in
+// member names on unknown receivers are now fuzzy.
 const MAX_FUZZY_RATE = 0.33;
-const MAX_UNRESOLVED_RATIO = 0.62;
+const MAX_UNRESOLVED_RATIO = 0.54;
 
 describe('precision ratchet', () => {
   it('PAiRS’s own real source tree stays within the measured fuzzy-rate ceiling', async () => {

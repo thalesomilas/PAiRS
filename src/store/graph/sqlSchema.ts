@@ -32,7 +32,12 @@
  * "confirmed" onto a free function the calling file does not import. Both
  * change stored edges, so existing indexes are rebuilt.
  */
-export const SCHEMA_VERSION = 13;
+/**
+ * v14: PendingRef.receiverPath — the field hops between a TypeScript/JavaScript
+ * receiver type and the call (`this.deps.store.stats()`), so a multi-hop receiver
+ * resolves through each field's declared type (Step T2). Old databases are rebuilt.
+ */
+export const SCHEMA_VERSION = 14;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(
@@ -89,6 +94,7 @@ export const SCHEMA_DDL: readonly string[] = [
      methodCall INTEGER DEFAULT 0,
      selfReceiver INTEGER DEFAULT 0,
      receiverType TEXT DEFAULT NULL,
+     receiverPath TEXT DEFAULT NULL,
      inTest INTEGER DEFAULT 0
    )`,
   // Names a file binds from OUTSIDE the workspace (`import { expect } from

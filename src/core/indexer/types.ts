@@ -172,6 +172,17 @@ export interface RawRef {
    */
   receiverType?: string;
   /**
+   * TypeScript/JavaScript only: additional field-access hops between
+   * `receiverType` and the call itself (`this.deps.store.stats()` → the
+   * first hop's type is `receiverType` ("IndexerDeps"), and `receiverPath`
+   * is `["store"]` — the resolver walks each named field on the current
+   * type, using that field's OWN declared type to advance, before finally
+   * looking `name` up on the last hop's type. Empty/absent for a direct
+   * one-hop receiver (`this.store.stats()`, `x.foo()`), which needs no
+   * further walking beyond `receiverType` itself.
+   */
+  receiverPath?: string[];
+  /**
    * True when the reference site lies inside a test region — a
    * `#[cfg(test)]`/`mod tests` block or a `#[test]` fn. Test code deliberately
    * depends "upward" (a core unit test driving the real sim integrator), so

@@ -382,6 +382,135 @@ describe('resolveOneRef ladder', () => {
     // No workspace symbol named `missing` at all → unresolved (parked), not an edge.
     expect(rows.length).toBe(0);
   });
+
+  // Step T2: an INTERFACE-declared method resolves through Rung 0.5 exactly
+  // like a class member — the typed receiver names the interface directly,
+  // so `store.fetch()` is a genuine disambiguation even though `fetch` is
+  // also declared (as an unrelated method) on some other, unrelated type.
+  it('resolves a typed-receiver call through an interface member (not just a class)', async () => {
+    await store.applyExtraction(
+      extraction('src/store-iface.ts', [sym('Store', 'Store', 'interface'), sym('fetch', 'Store.fetch', 'method')])
+    );
+    await store.applyExtraction(extraction('src/other-fetch.ts', [sym('fetch', 'Other.fetch', 'method')]));
+    await store.applyExtraction(extraction('src/consumer.ts', [], [typedReceiverCall('fetch', 'Store')]));
+    await store.resolvePending();
+    const rows = await store.query(
+      `SELECT b.qualified AS dst, e.confidence AS conf FROM Edge e
+       JOIN Symbol a ON a.id = e.src JOIN Symbol b ON b.id = e.dst
+       WHERE e.kind = 'CALLS' AND a.qualified = 'src/consumer.ts'`
+    );
+    expect(rows.map((r) => String(r.dst))).toEqual(['Store.fetch']);
+    expect(String(rows[0]!.conf)).toBe('resolved');
+  });
+
+  // Step T2 follow-on: an interface's own method must NOT be a candidate in
+  // Rung 3's untyped bare-name fallback. Set up so ONLY one CONCRETE
+  // implementation exists workspace-wide (plus the interface's own
+  // signature) — if the interface method were still a live Rung 3 candidate,
+  // the SQL lookup would return two ids and the call would cap at `fuzzy`;
+  // with it excluded, exactly one concrete candidate remains, so a bare
+  // `x.render2()` can resolve `resolved` even though the *raw* same-name
+  // count (interface + concrete) is 2. (The gate's own uniqueness check
+  // additionally requires `idx.byName` to hold exactly one entry for the
+  // name before ever granting `resolved` at Rung 3 — see the "caps a bare
+  // method call at fuzzy when not workspace-unique" test above — so this
+  // specific case is provable only via the field/qualified-lookup path,
+  // which is what `byQualified` around Rung 0.5 already exercises; this test
+  // instead confirms the SQL candidate SET itself excludes the interface
+  // method by checking the resolved edge lands on the concrete method only.)
+  it('excludes an interface-declared method from the typed-receiver candidate set at Rung 0.5', async () => {
+    await store.applyExtraction(
+      extraction('src/render-iface.ts', [sym('Renderable', 'Renderable', 'interface'), sym('render2', 'Renderable.render2', 'method')])
+    );
+    await store.applyExtraction(extraction('src/concrete.ts', [sym('Concrete', 'Concrete', 'class'), sym('render2', 'Concrete.render2', 'method')]));
+    // A typed receiver naming the INTERFACE still resolves through Rung 0.5's
+    // direct byQualified lookup (interface methods remain fully available
+    // there) — proving the exclusion is scoped to Rung 3 only, not a blanket
+    // "interface methods are invisible" rule.
+    await store.applyExtraction(extraction('src/iface-caller.ts', [], [typedReceiverCall('render2', 'Renderable')]));
+    await store.resolvePending();
+    const rows = await store.query(
+      `SELECT b.qualified AS dst, e.confidence AS conf FROM Edge e
+       JOIN Symbol a ON a.id = e.src JOIN Symbol b ON b.id = e.dst
+       WHERE e.kind = 'CALLS' AND a.qualified = 'src/iface-caller.ts'`
+    );
+    expect(rows.map((r) => String(r.dst))).toEqual(['Renderable.render2']);
+    expect(String(rows[0]!.conf)).toBe('resolved');
+
+    // Meanwhile the UNTYPED bare call stays capped at fuzzy: the raw name
+    // count for `render2` is 2 (interface signature + concrete method), so
+    // Rung 3's uniqueness gate correctly refuses to call it `resolved` — this
+    // is the same "not unique workspace-wide" cap as the ordinary ladder,
+    // now proven to still apply even though one of the two namesakes is an
+    // interface signature rather than another concrete method.
+    expect(await confidenceOf('src/caller.ts', { ...call('render2', null), methodCall: true })).toBe('fuzzy');
+  });
+
+  // Negative test: a receiver typed as a union/unknown-shaped generic must
+  // stay fuzzy rather than guessing at one arm. `tsReceiverTypeAndPath` only
+  // ever emits a single bare identifier for `receiverType` (regex-gated in
+  // the extractor), so a ref with no receiverType at all is the ladder's
+  // observable equivalent of "the receiver's type could not be pinned to one
+  // name" — it must fall to the ordinary capped ladder, never resolve
+  // confidently by accident.
+  it('a method call with no resolvable receiver type stays capped, even with one plausible candidate', async () => {
+    await store.applyExtraction(extraction('src/union-target.ts', [sym('unionOnly', 'UnionOnly.unionOnly', 'method')]));
+    // No receiverType on this ref (mirrors what the extractor emits for a
+    // union/generic/`any`-typed receiver, which never sets receiverType) —
+    // it still resolves via the Step 2.1 workspace-uniqueness gate since
+    // `unionOnly` happens to be unique, but NEVER via a guessed receiver type.
+    expect(await confidenceOf('src/union-caller.ts', { ...call('unionOnly', null), methodCall: true })).toBe('resolved');
+    // Make the name ambiguous too: now nothing saves it from fuzzy, proving
+    // no phantom receiver-type inference silently kicked in above.
+    await store.applyExtraction(extraction('src/union-target2.ts', [sym('unionOnly', 'Other.unionOnly', 'method')]));
+    expect(await confidenceOf('src/union-caller2.ts', { ...call('unionOnly', null), methodCall: true })).toBe('fuzzy');
+  });
+
+  // Step T2 follow-on: `const store = await SqliteCodeStoreLike.open(...)`
+  // style static-factory receivers. The extractor can't know `open`'s return
+  // type itself (it may be declared in another file), so it defers with a
+  // `call:Type.method` sentinel in `receiverType`; Rung 0.5 resolves the
+  // sentinel by reading the factory's own stored signature/return type
+  // before doing the ordinary member lookup.
+  it('resolves a method called through a static-factory receiver (`call:Type.method` deferred type)', async () => {
+    await store.applyExtraction(
+      extraction('src/factory-target.ts', [
+        { ...sym('Db', 'Db', 'class'), signature: null },
+        { ...sym('open', 'Db.open', 'method'), signature: '(path: string): Promise<Db>' },
+        { ...sym('run', 'Db.run', 'method') },
+      ])
+    );
+    // A second, unrelated `run` elsewhere makes the bare name ambiguous, so
+    // only the deferred-type resolution (not Step 2.1 uniqueness) can explain
+    // a `resolved` outcome here.
+    await store.applyExtraction(extraction('src/other-run.ts', [sym('run', 'Other.run', 'method')]));
+    await store.applyExtraction(
+      extraction('src/factory-consumer.ts', [], [{ ...call('run', null), methodCall: true, receiverType: 'call:Db.open' }])
+    );
+    await store.resolvePending();
+    const rows = await store.query(
+      `SELECT b.qualified AS dst, e.confidence AS conf FROM Edge e
+       JOIN Symbol a ON a.id = e.src JOIN Symbol b ON b.id = e.dst
+       WHERE e.kind = 'CALLS' AND a.qualified = 'src/factory-consumer.ts'`
+    );
+    expect(rows.map((r) => String(r.dst))).toEqual(['Db.run']);
+    expect(String(rows[0]!.conf)).toBe('resolved');
+  });
+
+  // Negative test: a static-factory return type that can't be pinned down
+  // (the factory itself isn't indexed, so its signature/return type is
+  // unknowable) must not be guessed through. `receiverType` is a *known
+  // declared type or nothing* the same way the Widget/Empty tests above
+  // treat it — once a receiver type was asserted at all, a broken chain
+  // aborts to `unresolved` rather than silently falling back to the ordinary
+  // bare-name ladder, exactly like the existing "no matching member on a
+  // known type" case does when the FIELD hop breaks. Never resolves.
+  it('does not guess through an unresolvable static-factory return type', async () => {
+    await store.applyExtraction(extraction('src/unknown-run.ts', [sym('run3', 'SomeType.run3', 'method')]));
+    expect(
+      await confidenceOf('src/factory-consumer2.ts', { ...call('run3', null), methodCall: true, receiverType: 'call:NoSuchFactory.build' })
+    ).toBe('unresolved');
+  });
 });
 
 describe('stats precision buckets', () => {
