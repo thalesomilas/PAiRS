@@ -76,15 +76,23 @@ export class IndexerImpl implements Indexer {
 
     const errors: SpanError[] = [];
     let cursor = 0;
+    let failure: { err: unknown } | null = null;
     const worker = async (): Promise<void> => {
-      for (;;) {
+      while (failure === null) {
         const path = diskPaths[cursor++];
         if (path === undefined) return;
-        const result = await this.indexOneFile(path, { skipResolve: true });
-        errors.push(...result.parseErrors);
+        try {
+          const result = await this.indexOneFile(path, { skipResolve: true });
+          errors.push(...result.parseErrors);
+        } catch (err) {
+          failure ??= { err };
+        }
       }
     };
+    // Every worker settles before we rethrow: otherwise serialize() releases
+    // the chain while siblings still write, breaking the single-writer rule.
     await Promise.all(Array.from({ length: Math.min(PASS1_CONCURRENCY, diskPaths.length) }, worker));
+    if (failure !== null) throw (failure as { err: unknown }).err;
 
     // Full pass over every pending ref only after all files have declared —
     // forward references resolve here, not per-file.
@@ -168,6 +176,14 @@ export class IndexerImpl implements Indexer {
       return skipped();
     };
 
+    // Deleted between the event and now (lost delete event): drop its rows
+    // instead of reporting a parse error that leaves them in the index forever.
+    const gone = async (): Promise<FileIndexResult> => {
+      await this.deps.store.removeFile(path);
+      this.fileCache?.delete(path);
+      return skipped();
+    };
+
     // Stat first: an unchanged file costs one stat, not a full read. Without
     // `statFile` the read below supplies mtime/size and the same check runs
     // after it (behaviour identical, just slower).
@@ -176,6 +192,7 @@ export class IndexerImpl implements Indexer {
       try {
         st = await this.deps.statFile(path);
       } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return gone();
         return failed(err);
       }
       if (st.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
@@ -186,6 +203,7 @@ export class IndexerImpl implements Indexer {
     try {
       file = await this.deps.readFile(path);
     } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return gone();
       return failed(err);
     }
     if (file.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
@@ -220,7 +238,6 @@ export class IndexerImpl implements Indexer {
     }
 
     const fileRecord = await this.deps.store.applyExtraction(extraction);
-    this.fileCache.set(path, { mtimeMs: file.mtimeMs, size: file.size, hash: extraction.hash });
 
     let resolvedCount = 0;
     if (!opts.skipResolve) {
@@ -234,6 +251,9 @@ export class IndexerImpl implements Indexer {
       const names = [...new Set(extraction.symbols.map((s) => s.name))];
       resolvedCount = await this.deps.store.resolvePending(names, { filePaths: [path] });
     }
+    // Cache only after resolve succeeded: a failed resolve must not make the
+    // next identical save look unchanged and skip the retry.
+    this.fileCache.set(path, { mtimeMs: file.mtimeMs, size: file.size, hash: extraction.hash });
 
     const parseErrors: SpanError[] = extraction.parseError ? [{ path, message: 'syntax error (partial tree indexed)' }] : [];
 

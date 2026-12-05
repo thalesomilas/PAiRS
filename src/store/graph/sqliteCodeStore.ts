@@ -179,12 +179,20 @@ export class SqliteCodeStore implements CodeStore {
     // `untested()`'s test-path predicate and the `pairs query` escape hatch
     // need regex matching; SQLite has no built-in REGEXP, so register one.
     // Invalid patterns match nothing rather than throwing mid-query.
+    const regexCache = new Map<string, RegExp | null>();
     conn.addFunction('regexp_matches', (value: unknown, pattern: unknown): number => {
-      try {
-        return new RegExp(String(pattern)).test(String(value ?? '')) ? 1 : 0;
-      } catch {
-        return 0;
+      const key = String(pattern);
+      let re = regexCache.get(key);
+      if (re === undefined) {
+        try {
+          re = new RegExp(key);
+        } catch {
+          re = null;
+        }
+        if (regexCache.size > 256) regexCache.clear();
+        regexCache.set(key, re);
       }
+      return re !== null && re.test(String(value ?? '')) ? 1 : 0;
     });
     const store = new SqliteCodeStore(conn);
     store.migrate();
@@ -256,7 +264,11 @@ export class SqliteCodeStore implements CodeStore {
       this.resetSync();
       return;
     }
-    if (existing === SCHEMA_VERSION) return;
+    if (existing === SCHEMA_VERSION) {
+      // Indexes are IF NOT EXISTS: new ones reach existing stores without a rebuild.
+      for (const ix of SCHEMA_INDEXES) this.conn.exec(ix);
+      return;
+    }
     for (const ddl of SCHEMA_DDL) this.conn.exec(ddl);
     for (const ix of SCHEMA_INDEXES) this.conn.exec(ix);
     this.conn.exec(`INSERT OR REPLACE INTO Meta(key, value) VALUES('schema_version', '${SCHEMA_VERSION}')`);
@@ -1241,7 +1253,9 @@ export class SqliteCodeStore implements CodeStore {
           // `String`) and no later file can rescue it. Retire it instead of
           // parking it forever — these rows otherwise accumulate across every
           // re-index and dominate the db file.
-          if (retire) {
+          // A no-op re-index retires nothing (its refs were deleted last time); keep
+    // the previous tally instead of overwriting it with 0.
+    if (retire && (retired > 0 || retiredMisses > 0)) {
             settled.push(Number(r.id));
             retired += 1;
             // A *qualified* ref (`Vec::new`) is never a miss on bare name alone —
@@ -1920,6 +1934,8 @@ function tarjanScc(adj: Map<string, Set<string>>): string[][] {
 
   const nodes = new Set<string>(adj.keys());
   for (const targets of adj.values()) for (const t of targets) nodes.add(t);
+  const succList = new Map<string, string[]>();
+  for (const [k, v] of adj) succList.set(k, [...v]);
 
   for (const root of nodes) {
     if (index.has(root)) continue;
@@ -1932,7 +1948,7 @@ function tarjanScc(adj: Map<string, Set<string>>): string[][] {
 
     while (work.length > 0) {
       const frame = work[work.length - 1]!;
-      const succs = [...(adj.get(frame.v) ?? [])];
+      const succs = succList.get(frame.v) ?? [];
       if (frame.next < succs.length) {
         const w = succs[frame.next]!;
         frame.next++;

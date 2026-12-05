@@ -25,6 +25,9 @@ export interface WatchSink {
 export class WatchQueue {
   private pending = new Map<string, 'change' | 'delete'>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the current burst began; caps debounce so a chatty writer can't starve flushes. */
+  private burstStart = 0;
+  private static readonly MAX_WAIT_MS = 2000;
   private flushChain: Promise<void> = Promise.resolve();
   private disposed = false;
 
@@ -68,11 +71,14 @@ export class WatchQueue {
   }
 
   private arm(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
+    const now = Date.now();
+    if (this.timer === null) this.burstStart = now;
+    else clearTimeout(this.timer);
+    const delay = Math.max(0, Math.min(this.debounceMs, this.burstStart + WatchQueue.MAX_WAIT_MS - now));
     this.timer = setTimeout(() => {
       this.timer = null;
       this.enqueueFlush();
-    }, this.debounceMs);
+    }, delay);
   }
 
   private enqueueFlush(): void {

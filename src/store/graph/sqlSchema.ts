@@ -133,6 +133,7 @@ export const SCHEMA_INDEXES: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_edge_dst ON Edge(dst, kind)`,
   `CREATE INDEX IF NOT EXISTS idx_pending_file ON PendingRef(fileId)`,
   `CREATE INDEX IF NOT EXISTS idx_pending_name ON PendingRef(name)`,
+  `CREATE INDEX IF NOT EXISTS idx_pending_from ON PendingRef(fromSymbolId)`,
   `CREATE INDEX IF NOT EXISTS idx_namedfile_name ON NamedFile(name)`,
 ];
 
