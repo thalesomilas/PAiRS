@@ -39,6 +39,7 @@ const FILES = {
     '}',
     '',
   ].join('\n'),
+  'j/Cache.java': ['public class Cache {', '  private String $cache;', '  private int cache2;', '}', ''].join('\n'),
   'rs/lib.rs': [
     'pub trait Shape { fn area(&self) -> u32; }',
     'pub struct Point { pub x: u32 }',
@@ -61,6 +62,12 @@ describe('classDiagram', () => {
     ({ store, root } = await indexProject(FILES));
   });
   afterAll(() => store.dispose());
+
+  it('reads the declared type of a field whose name contains $', async () => {
+    const out = await draw({ path: 'j' });
+    expect(out).toMatch(/String\s+\$?cache|\$cache\s*:\s*String|String \$cache/);
+    expect(out).not.toContain('private');
+  });
 
   it('draws inheritance and realization', async () => {
     const out = await draw({ path: 'src' });

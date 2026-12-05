@@ -41,7 +41,12 @@ export interface CallOpts {
   limit: number;
   includeFuzzy: boolean;
   includeTests: boolean;
+  /** Extra paths probed past `limit` to count "+N more" (default PATH_PROBE_CAP). */
+  probeCap?: number;
 }
+
+/** Further paths counted beyond `limit`; past this the overflow is reported as "N+". */
+export const PATH_PROBE_CAP = 1000;
 
 /** Callers kept per node before "+N more". */
 export const FAN_CAP = 8;
@@ -120,6 +125,8 @@ export interface CallPaths {
   paths: CallPath[];
   /** Further shortest paths beyond `limit`. */
   more: number;
+  /** `more` is a lower bound (the probe cap was hit). */
+  moreCapped: boolean;
   /** Length (edges) of the shortest path, 0 when none. */
   hops: number;
   /** Search ran to the depth cap without reaching the target. */
@@ -130,7 +137,7 @@ export interface CallPaths {
 const VISIT_CAP = 20000;
 
 export async function callPaths(store: CodeStore, from: SymbolRecord, to: SymbolRecord, o: CallOpts): Promise<CallPaths> {
-  const empty = (depthLimited: boolean): CallPaths => ({ from, to, paths: [], more: 0, hops: 0, depthLimited });
+  const empty = (depthLimited: boolean): CallPaths => ({ from, to, paths: [], more: 0, moreCapped: false, hops: 0, depthLimited });
   if (from.id === to.id) return empty(false);
   // parents[id] = predecessors one hop closer to `from` (all of them: every shortest path is kept),
   // each mapped to "that edge is fuzzy".
@@ -160,9 +167,9 @@ export async function callPaths(store: CodeStore, from: SymbolRecord, to: Symbol
   }
   if (hops === 0) return empty(true);
 
-  // Enumerate shortest paths back from the target; cap the work at limit + 1.
+  // Enumerate shortest paths back from the target; cap the work at limit + probe cap.
   const chains: { ids: number[]; fuzzy: boolean[] }[] = [];
-  const cap = o.limit + 1;
+  const cap = o.limit + (o.probeCap ?? PATH_PROBE_CAP);
   const walk = (id: number, ids: number[], fz: boolean[]): void => {
     if (chains.length >= cap) return;
     if (id === from.id) {
@@ -187,5 +194,5 @@ export async function callPaths(store: CodeStore, from: SymbolRecord, to: Symbol
     const nodes = c.ids.map((i) => syms.get(i));
     if (nodes.every((n): n is SymbolRecord => !!n)) paths.push({ nodes, fuzzy: c.fuzzy });
   }
-  return { from, to, paths, more: chains.length - shown.length, hops, depthLimited: false };
+  return { from, to, paths, more: chains.length - shown.length, moreCapped: chains.length >= cap, hops, depthLimited: false };
 }

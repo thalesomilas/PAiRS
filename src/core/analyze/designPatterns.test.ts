@@ -69,3 +69,13 @@ describe('detectPatterns', () => {
     expect(detectPatterns([t(p, [f('x', 'number', '+'), m('length', 'number')])], []).size).toBe(0);
   });
 });
+
+describe('detectPatterns regex safety', () => {
+  it('treats metacharacters in type names literally', () => {
+    const c = sym('Config');
+    const odd = sym('Co.fig');
+    const r = detectPatterns([t(c, [m('getInstance', 'Co.fig')]), t(odd)], []);
+    // "Co.fig" must not match "Config" through an unescaped dot
+    expect(names(r, c)).not.toContain('Singleton');
+  });
+});

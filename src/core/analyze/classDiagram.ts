@@ -17,6 +17,7 @@
  * Pure core: no vscode, no fs — walks the CodeStore interface only.
  */
 
+import { escapeRegExp } from './regex';
 import type { CodeStore } from '../../store/graph/codeStore';
 import { detectPatterns, patternLabel, type PatternHint } from './designPatterns';
 import type { CodeLang, EdgeConfidence, EdgeRecord, SymbolKind, SymbolRecord } from '../indexer/types';
@@ -285,7 +286,7 @@ function indexedMember(s: SymbolRecord, owner: SymbolRecord, read: ReadSource): 
     const decl = declText(s, read);
     if (decl !== null) {
       if (s.lang === 'java' || s.lang === 'dart') {
-        const head = decl.replace(/@\w+(?:\([^)]*\))?/g, ' ').split(new RegExp(`\\b${s.name}\\b`))[0] ?? '';
+        const head = decl.replace(/@\w+(?:\([^)]*\))?/g, ' ').split(new RegExp(`(?<![\\w$])${escapeRegExp(s.name)}(?![\\w$])`))[0] ?? '';
         type = head.replace(/\b(?:private|protected|public|static|final|transient|volatile|late|const|var)\b/g, ' ').trim() || null;
       }
       type ??= constructedType(decl);

@@ -341,7 +341,7 @@ export function jsonCallPath(store: CodeStore, input: CodeToolInput<'call_path'>
         to: slim(res.to, { sig: 'none' }),
         hops: res.hops,
         paths: res.paths.map((p) => p.nodes.map((n, i) => ({ ...slim(n, { sig: 'none' }), ...(i > 0 && p.fuzzy[i - 1] ? { confidence: 'fuzzy' } : {}) }))),
-        ...(res.more > 0 ? { more: res.more } : {}),
+        ...(res.more > 0 ? { more: res.more, ...(res.moreCapped ? { moreCapped: true } : {}) } : {}),
       };
     }
     const t = await callerTree(store, r.sym, o);

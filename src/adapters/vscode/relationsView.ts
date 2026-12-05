@@ -12,6 +12,7 @@
 
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
+import { isInsideRoot } from './pathGuard';
 import * as vscode from 'vscode';
 import { langForPath } from '../../core/indexer/parserRegistry';
 import { resolveSymbolAt } from '../../core/analyze/symbolInsight';
@@ -82,8 +83,7 @@ export function registerRelationsView(context: vscode.ExtensionContext, workspac
   /** Resolve a webview-supplied workspace-relative path; undefined if it escapes the root. */
   const insideRoot = (root: string, file: string): vscode.Uri | undefined => {
     const abs = path.resolve(root, file);
-    const rel = path.relative(root, abs);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+    if (!isInsideRoot(root, abs)) return undefined;
     return vscode.Uri.file(abs);
   };
 

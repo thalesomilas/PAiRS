@@ -631,7 +631,7 @@ export function renderCallPaths(r: CallPaths, depth: number): string {
   }
   const files = [...byFile].map(([f, m]) => `${f}: ${[...m.values()].join(', ')}`);
   const anyFuzzy = r.paths.some((p) => p.fuzzy.some(Boolean));
-  const more = r.more > 0 ? `\n+${r.more} more path(s) (raise limit)` : '';
+  const more = r.more > 0 ? `\n${r.moreCapped ? `${r.more}+` : `+${r.more}`} more path(s) (raise limit)` : '';
   return `${r.paths.length}${r.more > 0 ? '+' : ''} path(s) ${head}, ${r.hops} hop(s)${anyFuzzy ? ' (~> fuzzy)' : ''}:\n${chains.join('\n')}${more}\n${files.join('\n')}`;
 }
 

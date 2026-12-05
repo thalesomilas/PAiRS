@@ -6,6 +6,7 @@
  * Pure: no store, no source reads.
  */
 
+import { escapeRegExp } from './regex';
 import type { DiagramMember, DiagramRelation } from './classDiagram';
 import type { SymbolRecord } from '../indexer/types';
 
@@ -26,7 +27,7 @@ export interface PatternInput {
 const CTOR = new Set(['constructor', '__init__', 'new', 'init']);
 const isCtor = (m: DiagramMember, owner: string): boolean => m.kind === 'method' && (CTOR.has(m.name) || m.name === owner);
 /** The written type names `name` (whole word, generics and pointers aside). */
-const names = (type: string | null, name: string): boolean => !!type && new RegExp(`(^|[^\\w$])${name.replace(/\$/g, '\\$')}([^\\w$]|$)`).test(type);
+const names = (type: string | null, name: string): boolean => !!type && new RegExp(`(^|[^\\w$])${escapeRegExp(name)}([^\\w$]|$)`).test(type);
 
 const LISTENERS = /listener|observer|subscriber|handler|callback|watcher/i;
 const SUBSCRIBE = /^(subscribe|on|addListener|addEventListener|add\w*(Listener|Observer|Handler)|register\w*|attach|watch)$/i;
