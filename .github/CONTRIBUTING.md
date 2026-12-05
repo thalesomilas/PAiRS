@@ -1,7 +1,6 @@
 # Contributing
 
-The repository holds two projects: **PAiRS** (`PAiRS/`, TypeScript, this extension) and
-**SaRp** (`SaRp/`, Python). This guide covers PAiRS; see `SaRp/README.md` for the other.
+This repository holds **PAiRS** (`PAiRS/`, TypeScript, this extension). SaRp (Python) is a separate repository and is not part of this one.
 
 ## Setup
 

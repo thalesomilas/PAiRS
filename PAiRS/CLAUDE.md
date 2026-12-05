@@ -323,13 +323,13 @@ pairs query 'SELECT * FROM Symbol LIMIT 10'  # Raw SQL
 
 ## Relationship to SaRp
 
-**SaRp** (Semantic Analysis Recursive Processor, in `../SaRp/`) is a complementary tool for C++ refactoring:
+**SaRp** (Semantic Analysis Recursive Processor, in `../../SaRp/`) is a complementary tool for C++ refactoring:
 - PAiRS: Code-graph indexing (tree-sitter based, navigation + analysis)
 - SaRp: Semantic refactoring (libclang based, safe automated rewrites)
 
 Workflow: Use PAiRS to understand the codebase structure and call chains, then use SaRp to apply semantic-aware refactorings (pimpl, const propagation, free functions, etc.). SaRp's real AST analysis catches things regex/text patterns cannot.
 
-For SaRp documentation, see `../SaRp/CLAUDE.md`.
+For SaRp documentation, see `../../SaRp/CLAUDE.md`.
 
 ---
 
