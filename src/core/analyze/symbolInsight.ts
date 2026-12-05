@@ -79,10 +79,10 @@ export async function resolveSymbolAt(
     const edges = (await store.edgesFrom(scopes.map((s) => s.id), [])).filter((e) => e.confidence !== 'unresolved');
     const targets = await store.getMany([...new Set(edges.map((e) => e.toId))]);
     const named = edges.filter((e) => targets.get(e.toId)?.name === word);
-    const pick =
-      named.find((e) => e.line === line && e.confidence === 'resolved') ??
-      named.find((e) => e.line === line) ??
-      named.find((e) => e.confidence === 'resolved');
+    // A name-only edge may fan out to several same-named targets; trust it only when it is unambiguous (G3).
+    const fuzzyHere = named.filter((e) => e.line === line && e.confidence !== 'resolved');
+    const fuzzyUnique = new Set(fuzzyHere.map((e) => e.toId)).size === 1 ? fuzzyHere[0] : undefined;
+    const pick = named.find((e) => e.line === line && e.confidence === 'resolved') ?? fuzzyUnique ?? named.find((e) => e.confidence === 'resolved');
     const hit = pick && targets.get(pick.toId);
     if (hit) return { symbol: hit, alternatives: 0 };
   }

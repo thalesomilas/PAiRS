@@ -45,6 +45,14 @@ async function until<T>(what: string, probe: () => T | undefined | false): Promi
 }
 
 describe('git worktrees', () => {
+  it('keeps names unique when a linked checkout folder is called "main"', () => {
+    const { root, base, git } = repository();
+    git('worktree', 'add', '-q', '-b', 'other', path.join(base, 'main'));
+    const names = listWorktrees(root).map((w) => w.name);
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toBe('main');
+  });
+
   it('lists every checkout with its branch, from any of them', () => {
     const { root, add, git } = repository();
     const feature = add('feature');

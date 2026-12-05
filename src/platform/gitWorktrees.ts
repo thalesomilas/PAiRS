@@ -64,7 +64,9 @@ export function listWorktrees(root: string): Worktree[] {
   } catch {
     return out;
   }
-  for (const name of names) {
+  const taken = new Set(out.map((w) => w.name));
+  for (const dirName of names) {
+    const name = dirName;
     const gitdir = path.join(dir, name);
     const pointer = read(path.join(gitdir, 'gitdir'));
     if (!pointer) continue;
@@ -73,7 +75,11 @@ export function listWorktrees(root: string): Worktree[] {
     // Only a checkout that points back here: metadata alone must not make PAiRS read an arbitrary folder.
     const back = /^gitdir:\s*(.+)$/m.exec(read(dotGit) ?? '');
     if (!back || !samePath(resolveGitPath(wt, back[1]!.trim()), gitdir)) continue;
-    out.push(describe(wt, gitdir, name, false));
+    // `name` keys the per-worktree index directory: a checkout folder called "main" must not share the main checkout's.
+    let unique = name;
+    for (let i = 2; taken.has(unique); i++) unique = `${name}-${i}`;
+    taken.add(unique);
+    out.push(describe(wt, gitdir, unique, false));
   }
   return out;
 }

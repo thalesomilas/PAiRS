@@ -65,3 +65,19 @@ describe('symbolInsight', () => {
     expect(baseIns.sections.find((s) => s.title === 'Subtypes')?.refs[0]?.symbol.name).toBe('Impl');
   });
 });
+
+describe('resolveSymbolAt never guesses between fuzzy targets (G3)', () => {
+  it('returns null when a name-only call could be either of two same-named methods', async () => {
+    const { store } = await indexProject({
+      'src/a.js': 'export class A {\n  render() {}\n}\n',
+      'src/b.js': 'export class B {\n  render() {}\n}\n',
+      'src/use.js': 'export function go(x) {\n  x.render();\n}\n',
+    });
+    try {
+      const hit = await resolveSymbolAt(store, 'src/use.js', 2, 'render');
+      expect(hit).toBeNull();
+    } finally {
+      store.dispose();
+    }
+  });
+});
