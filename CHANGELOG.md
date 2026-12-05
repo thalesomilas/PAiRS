@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.3
+
+### Fixes and tests
+
+- Module Map on a flat project (all files in one folder) lists that folder as a module instead of reporting 0 modules.
+- Test coverage for Find Symbol, Show Menu, hover insight, and the Copilot Language Model Tools (registration, `pairs.disabledTools`, invocation).
+- README: demo GIF of the main features.
+
 ## 0.28.2
 
 ### Robustness and polish

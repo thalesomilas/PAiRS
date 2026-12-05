@@ -4,7 +4,7 @@
 
 ## Checklist
 
-- [ ] `npm run check` passes in `PAiRS/` (typecheck, lint, tests)
+- [ ] `npm run check` passes in the repo root (typecheck, lint, tests)
 - [ ] No `vscode` import outside `src/adapters/vscode/` (the lint rule enforces this)
-- [ ] User-visible change recorded in `PAiRS/CHANGELOG.md`
-- [ ] New language or tool: fixtures/tests added and `PAiRS/docs/DATA.md` updated
+- [ ] User-visible change recorded in `CHANGELOG.md`
+- [ ] New language or tool: fixtures/tests added and `docs/DATA.md` updated

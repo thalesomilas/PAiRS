@@ -1,19 +1,18 @@
 # Contributing
 
-This repository holds **PAiRS** (`PAiRS/`, TypeScript, this extension). SaRp (Python) is a separate repository and is not part of this one.
+This repository is **PAiRS** (TypeScript, this extension). SaRp (Python) is a separate repository and is not part of this one.
 
 ## Setup
 
 Requires Node 22+ (the index uses the built-in `node:sqlite`).
 
 ```bash
-cd PAiRS
 npm ci
 npm run build        # bundles dist/, copies grammars (compiles the GDScript grammar on first run)
 npm run check        # typecheck + lint + tests
 ```
 
-Press `F5` in VS Code with `PAiRS/` open to launch an Extension Development Host
+Press `F5` in VS Code with the repo root open to launch an Extension Development Host
 (run `npm run build:watch` alongside for unminified rebuilds).
 
 ## Ground rules
@@ -27,6 +26,6 @@ Press `F5` in VS Code with `PAiRS/` open to launch an Extension Development Host
 
 ## Releasing
 
-1. Update `PAiRS/CHANGELOG.md` and bump `version` in `PAiRS/package.json` (`npm install --package-lock-only`).
+1. Update `CHANGELOG.md` and bump `version` in `package.json` (`npm install --package-lock-only`).
 2. Merge to `main`, then `git tag pairs-v<version> && git push origin pairs-v<version>`.
 3. The release workflow verifies the tag, builds, publishes to the registries whose token secrets are set (`VSCE_PAT`, `OVSX_PAT`) and attaches the `.vsix` to a GitHub release.

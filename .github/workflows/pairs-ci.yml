@@ -3,10 +3,8 @@ name: PAiRS CI
 on:
   push:
     branches: [main, master]
-    paths: ['PAiRS/**', '.github/workflows/pairs-*.yml']
   pull_request:
     branches: [main, master]
-    paths: ['PAiRS/**', '.github/workflows/pairs-*.yml']
   workflow_dispatch:
 
 concurrency:
@@ -15,10 +13,6 @@ concurrency:
 
 permissions:
   contents: read
-
-defaults:
-  run:
-    working-directory: PAiRS
 
 jobs:
   check:
@@ -36,15 +30,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: PAiRS/package-lock.json
+          cache-dependency-path: package-lock.json
 
       # The GDScript grammar is compiled to wasm at build time (no prebuilt
       # exists); cache the result so CI does not re-download the toolchain.
       - name: Cache compiled grammars
         uses: actions/cache@v4
         with:
-          path: PAiRS/node_modules/.cache/pairs-grammars
-          key: grammars-${{ runner.os }}-${{ hashFiles('PAiRS/package-lock.json') }}
+          path: node_modules/.cache/pairs-grammars
+          key: grammars-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - run: npm ci
 
@@ -81,13 +75,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: PAiRS/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Cache compiled grammars
         uses: actions/cache@v4
         with:
-          path: PAiRS/node_modules/.cache/pairs-grammars
-          key: grammars-${{ runner.os }}-${{ hashFiles('PAiRS/package-lock.json') }}
+          path: node_modules/.cache/pairs-grammars
+          key: grammars-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - run: npm ci
 
@@ -101,6 +95,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pairs-vsix
-          path: PAiRS/pairs-*.vsix
+          path: pairs-*.vsix
           if-no-files-found: error
           retention-days: 14

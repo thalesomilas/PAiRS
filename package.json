@@ -1,7 +1,7 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "0.28.2",
+  "version": "0.28.3",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
   "publisher": "mkyr",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "url": "https://github.com/akharon/PAiRS.git",
     "directory": "PAiRS"
   },
-  "homepage": "https://github.com/akharon/PAiRS/tree/main/PAiRS#readme",
+  "homepage": "https://github.com/akharon/PAiRS/tree/main#readme",
   "bugs": {
     "url": "https://github.com/akharon/PAiRS/issues"
   },
@@ -809,7 +809,7 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm test",
     "vscode:prepublish": "npm run build",
-    "package": "vsce package --no-dependencies --baseContentUrl https://github.com/akharon/PAiRS/blob/main/PAiRS --baseImagesUrl https://github.com/akharon/PAiRS/raw/main/PAiRS",
+    "package": "vsce package --no-dependencies --baseContentUrl https://github.com/akharon/PAiRS/blob/main --baseImagesUrl https://github.com/akharon/PAiRS/raw/main",
     "install:vscode": "bash scripts/install.sh",
     "link-cli": "node scripts/link-cli.mjs",
     "unlink-cli": "node scripts/unlink-cli.mjs"

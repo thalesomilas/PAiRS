@@ -1,6 +1,6 @@
 name: PAiRS Release
 
-# Tag `pairs-v<version>` (matching PAiRS/package.json) to publish.
+# Tag `pairs-v<version>` (matching package.json) to publish.
 #   git tag pairs-v0.28.0 && git push origin pairs-v0.28.0
 # Marketplace publishing needs the VSCE_PAT secret (and OVSX_PAT for Open VSX);
 # a missing secret skips that registry, the GitHub release is always created.
@@ -10,10 +10,6 @@ on:
 
 permissions:
   contents: write
-
-defaults:
-  run:
-    working-directory: PAiRS
 
 jobs:
   release:
@@ -29,7 +25,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: PAiRS/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - run: npm ci
 
@@ -55,5 +51,5 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: PAiRS/pairs-*.vsix
+          files: pairs-*.vsix
           generate_release_notes: true

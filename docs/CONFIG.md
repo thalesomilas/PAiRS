@@ -15,7 +15,7 @@ Quick guide to all configuration files in PAiRS.
 | `esbuild.mjs` | Bundler | minified in production; `--dev` / `--watch` unminified | Output: `dist/extension.js`, `dist/cli.js`, `dist/grammars/`, `dist/queries/` |
 | `.vscodeignore` | `.vsix` contents | whitelist: the two bundles, grammars, queries, icon, README/CHANGELOG/LICENSE | Check with `npx vsce ls --no-dependencies` |
 | `package-lock.json` | Locked dependencies | tracked; CI installs with `npm ci` | Regenerate with `npm install --package-lock-only` |
-| `../.github/workflows/` | CI + release | `pairs-ci.yml` (typecheck, lint, test, build, package), `pairs-release.yml` (tag `pairs-v*`) | Repo root, not under `PAiRS/` |
+| `.github/workflows/` | CI + release | `pairs-ci.yml` (typecheck, lint, test, build, package), `pairs-release.yml` (tag `pairs-v*`) | Repo root |
 | `.pairs/index.db` | SQLite code index | (auto-generated) | Safe to gitignore |
 | `src/test/fixtures/*/` | Test projects | (mini codebases) | For integration tests |
 
