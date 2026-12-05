@@ -91,7 +91,7 @@ describe('schema versioning', () => {
     try {
       const v = (await store.query(`SELECT value FROM Meta WHERE key='schema_version'`))[0]!.value;
       expect(Number(v)).toBe(SCHEMA_VERSION);
-      expect(SCHEMA_VERSION).toBe(14);
+      expect(SCHEMA_VERSION).toBe(15);
       const edgeSql = String((await store.query(`SELECT sql FROM sqlite_master WHERE name='Edge'`))[0]!.sql);
       expect(edgeSql).toMatch(/WITHOUT ROWID/i);
       const idx = (await store.query(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='Edge'`)).map((r) => String(r.name));
@@ -257,7 +257,7 @@ describe('resolvePending: scoping and chunking', () => {
 
       const created = await store.resolvePending(undefined, { retireUnresolved: true });
       expect(created).toBe(12_000);
-      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef`))[0]!.n)).toBe(0);
+      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef WHERE retired = 0`))[0]!.n)).toBe(0);
       expect(Number((await store.query(`SELECT COUNT(*) AS n FROM Edge WHERE kind='CALLS' AND confidence='resolved'`))[0]!.n)).toBe(12_000);
       const stats = await store.stats();
       expect(stats.pendingRefs).toBe(3_000); // retired ones keep counting
@@ -290,7 +290,7 @@ describe('resolvePending: scoping and chunking', () => {
       const created = await store.resolvePending(undefined, { retireUnresolved: true });
       expect(created).toBe(0);
       const stats = await store.stats();
-      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef`))[0]!.n)).toBe(0);
+      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef WHERE retired = 0`))[0]!.n)).toBe(0);
       expect(stats.pendingRefs).toBe(5);
       expect(stats.resolvableMisses).toBe(1); // only the bare `helper`
       expect(stats.externalRefs).toBe(4);
@@ -343,6 +343,30 @@ describe('query shapes', () => {
       expect(to.map((e) => e.fromId)).toEqual([caller[0]!.id]);
       const from = await store.edgesFrom([...bigIds, caller[0]!.id], ['CALLS']);
       expect(from.map((e) => e.toId)).toEqual([target[0]!.id]);
+    } finally {
+      store.dispose();
+    }
+  });
+});
+
+describe('retired refs stay re-linkable', () => {
+  it('full index retires an unresolved call; a later incremental index declaring it creates the edge', async () => {
+    const store = await SqliteCodeStore.open(tmpDb(), nodeSqlDriver);
+    try {
+      await store.applyExtraction(extraction('a.rs', [sym('run', 'run')], [{ fromIndex: 1, name: 'foo', qualifiedName: null, kind: 'CALLS', line: 4 }]));
+      await store.resolvePending(undefined, { retireUnresolved: true });
+      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef WHERE retired = 1`))[0]!.n)).toBe(1);
+      expect((await store.stats()).pendingRefs).toBe(1);
+
+      await store.applyExtraction(extraction('b.rs', [sym('foo', 'foo')]));
+      const created = await store.resolvePending(['foo'], { filePaths: ['b.rs'] });
+      expect(created).toBe(1);
+      const rows = await store.query(
+        `SELECT 1 AS n FROM Edge e JOIN Symbol s ON s.id = e.src JOIN Symbol t ON t.id = e.dst WHERE e.kind = 'CALLS' AND s.name = 'run' AND t.name = 'foo'`
+      );
+      expect(rows.length).toBe(1);
+      expect(Number((await store.query(`SELECT COUNT(*) AS n FROM PendingRef`))[0]!.n)).toBe(0);
+      expect((await store.stats()).pendingRefs).toBe(0);
     } finally {
       store.dispose();
     }

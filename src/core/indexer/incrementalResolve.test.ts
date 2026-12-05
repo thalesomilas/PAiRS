@@ -254,6 +254,10 @@ describe('database growth under repeated re-indexing', () => {
     // Same logical content, same graph.
     expect(await warm.store.stats()).toMatchObject({ files: 12, symbols: (await cold.store.stats()).symbols, edges: (await cold.store.stats()).edges });
     // Nothing external is left parked after a full pass.
-    expect(Number((await warm.store.query(`SELECT COUNT(*) AS n FROM PendingRef`))[0]!.n)).toBe(0);
+    const count = async (h: typeof warm, where: string): Promise<number> =>
+      Number((await h.store.query(`SELECT COUNT(*) AS n FROM PendingRef WHERE ${where}`))[0]!.n);
+    expect(await count(warm, 'retired = 0')).toBe(0);
+    // Retired rows must not accumulate across re-indexes.
+    expect(await count(warm, 'retired = 1')).toBe(await count(cold, 'retired = 1'));
   }, 60_000);
 });

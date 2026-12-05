@@ -1162,23 +1162,7 @@ export class SqliteCodeStore implements CodeStore {
       }
     };
 
-    // Used at the moment a row is retired: a genuine miss (we HAVE this symbol
-    // but failed to link it) vs an external ref (npm, stdlib, test globals) —
-    // after deletion the name is gone and stats() can no longer tell. Asked per
-    // distinct name on demand rather than loading every symbol name up front.
-    const declaredCache = new Map<string, boolean>();
-    const isDeclared = (name: string): boolean => {
-      let hit = declaredCache.get(name);
-      if (hit === undefined) {
-        hit = this.one(`SELECT 1 AS x FROM Symbol WHERE name = ? AND kind <> 'module' LIMIT 1`, name) !== undefined;
-        declaredCache.set(name, hit);
-      }
-      return hit;
-    };
-
     let created = 0;
-    let retired = 0;
-    let retiredMisses = 0;
     const CONFIDENCE_RANK: Record<EdgeConfidence, number> = { unresolved: -1, fuzzy: 0, resolved: 1 };
     type PendingEdge = { fromId: number; toId: number; kind: EdgeKind; line: number; confidence: EdgeConfidence; test: boolean };
 
@@ -1187,6 +1171,7 @@ export class SqliteCodeStore implements CodeStore {
       // Decide first, write once per chunk.
       const edges: PendingEdge[] = [];
       const settled: number[] = [];
+      const toRetire: number[] = [];
       // A ref that parks and re-resolves across several `resolvePending` calls
       // (or a single call touching the same site twice) must still produce one
       // edge, not one per pass — mirrors the `seenDep` guard in
@@ -1253,16 +1238,9 @@ export class SqliteCodeStore implements CodeStore {
           // `String`) and no later file can rescue it. Retire it instead of
           // parking it forever — these rows otherwise accumulate across every
           // re-index and dominate the db file.
-          // A no-op re-index retires nothing (its refs were deleted last time); keep
-    // the previous tally instead of overwriting it with 0.
-    if (retire && (retired > 0 || retiredMisses > 0)) {
-            settled.push(Number(r.id));
-            retired += 1;
-            // A *qualified* ref (`Vec::new`) is never a miss on bare name alone —
-            // the workspace having some unrelated `new` does not make it
-            // resolvable. Mirrors the predicate stats() applies to live rows.
-            if (String(r.qualifiedName ?? '') === '' && isDeclared(String(r.name))) retiredMisses += 1;
-          }
+          // The row is KEPT, flagged retired: a later incremental index may
+          // declare the name, and the scoped (namesHint) retry re-links it.
+          if (retire) toRetire.push(Number(r.id));
           continue;
         }
         for (const toId of resolved.ids) {
@@ -1291,31 +1269,33 @@ export class SqliteCodeStore implements CodeStore {
           const del = this.stmt(`DELETE FROM PendingRef WHERE id = ?`);
           for (const id of settled) del.run(id);
         }
+        if (toRetire.length > 0) {
+          const upd = this.stmt(`UPDATE PendingRef SET retired = 1 WHERE id = ?`);
+          for (const id of toRetire) upd.run(id);
+        }
       });
     };
 
     if (scoped) {
       for (let i = 0; i < scopedRows.length; i += PENDING_CHUNK) processChunk(scopedRows.slice(i, i + PENDING_CHUNK));
     } else {
-      if (retire) retired += this.retireUndeclaredPending();
+      if (retire) this.retireUndeclaredPending();
       let lastId = 0;
       for (;;) {
-        const rows = this.all(`SELECT ${PENDING_COLS} FROM PendingRef WHERE id > ? ORDER BY id LIMIT ?`, lastId, PENDING_CHUNK);
+        // Live rows, plus retired rows whose name some symbol now declares.
+        const rows = this.all(
+          `SELECT ${PENDING_COLS} FROM PendingRef
+           WHERE id > ? AND (retired = 0 OR EXISTS (SELECT 1 FROM Symbol s WHERE s.name = PendingRef.name AND s.kind <> 'module'))
+           ORDER BY id LIMIT ?`,
+          lastId,
+          PENDING_CHUNK
+        );
         if (rows.length === 0) break;
         lastId = Number(rows[rows.length - 1]!.id);
         processChunk(rows);
       }
     }
 
-    if (retire) {
-      // Retired rows are gone but still happened: stats() reports index quality
-      // from the pending count, so persist the tally rather than letting
-      // `externalRefs` silently read 0.
-      this.transaction(() => {
-        this.run(`INSERT OR REPLACE INTO Meta(key, value) VALUES('retired_refs', ?)`, String(retired));
-        this.run(`INSERT OR REPLACE INTO Meta(key, value) VALUES('retired_resolvable_misses', ?)`, String(retiredMisses));
-      });
-    }
     return created;
   }
 
@@ -1339,7 +1319,7 @@ export class SqliteCodeStore implements CodeStore {
   }
 
   /**
-   * Full-pass shortcut: delete, in SQL, every parked ref that can never
+   * Full-pass shortcut: retire (flag, keep), in SQL, every parked ref that can never
    * resolve because no workspace symbol carries its bare name — these are the
    * bulk of PendingRef (npm / stdlib / test-global calls). Returns the count.
    *
@@ -1363,8 +1343,8 @@ export class SqliteCodeStore implements CodeStore {
     const oddName = this.one(`SELECT 1 AS x FROM Symbol WHERE kind <> 'module' AND (instr(name, ':') > 0 OR instr(name, '.') > 0) LIMIT 1`);
     if (oddName !== undefined) return 0;
     const res = this.run(
-      `DELETE FROM PendingRef
-       WHERE NOT (kind = 'DEPENDS_ON' AND qualifiedName <> '')
+      `UPDATE PendingRef SET retired = 1
+       WHERE retired = 0 AND NOT (kind = 'DEPENDS_ON' AND qualifiedName <> '')
          AND (qualifiedName = '' OR substr(qualifiedName, -(length(name) + 2)) = '::' || name)
          AND NOT EXISTS (SELECT 1 FROM Symbol s WHERE s.name = PendingRef.name AND s.kind <> 'module')`
     );
@@ -1795,12 +1775,9 @@ export class SqliteCodeStore implements CodeStore {
     const symbols = num(`SELECT COUNT(*) AS c FROM Symbol WHERE kind <> 'module'`);
     const edges = num(`SELECT COUNT(*) AS c FROM Edge WHERE kind IN (${placeholders(REFERENCE_EDGE_KINDS.length)})`, ...REFERENCE_EDGE_KINDS);
     const parkedRefs = num(`SELECT COUNT(*) AS c FROM PendingRef`);
-    // Refs the full-index pass proved external and deleted (see resolvePending's
-    // retireUnresolved). They are real unresolved references and must keep
-    // counting, or dropping the rows would make the index look more resolved
-    // than it is.
-    const retiredRefs = Number(this.one(`SELECT value FROM Meta WHERE key = 'retired_refs'`)?.value ?? 0) || 0;
-    const pendingRefs = parkedRefs + retiredRefs;
+    // Includes rows the full-index pass retired (flagged, kept so they can be
+    // re-linked); they are real unresolved references and keep counting.
+    const pendingRefs = parkedRefs; // live + retired rows alike
 
     const lastIndexedAt = this.one(`SELECT MAX(indexedAt) AS c FROM File`)?.c ?? null;
 
@@ -1815,17 +1792,13 @@ export class SqliteCodeStore implements CodeStore {
     // A pending ref is a genuine miss only if the workspace could plausibly
     // satisfy it. A *qualified* ref (`Vec::new`) is never a miss on name alone:
     // the workspace having some unrelated `new` doesn't make `Vec::new`
-    // resolvable. Retired refs were proven external, so they are not misses.
+    // resolvable.
     const liveResolvableMisses = num(
       `SELECT COUNT(*) AS c FROM PendingRef p
        WHERE p.qualifiedName = ''
          AND EXISTS (SELECT 1 FROM Symbol s WHERE s.name = p.name AND s.kind <> 'module')`
     );
-    // Retired rows were classified at retirement time (see resolvePending);
-    // their names are deleted, so they cannot be re-tested here.
-    const retiredResolvableMisses =
-      Number(this.one(`SELECT value FROM Meta WHERE key = 'retired_resolvable_misses'`)?.value ?? 0) || 0;
-    const resolvableMisses = liveResolvableMisses + retiredResolvableMisses;
+    const resolvableMisses = liveResolvableMisses;
 
     const fuzzy = num(`SELECT COUNT(*) AS c FROM Edge WHERE confidence = 'fuzzy' AND kind IN (${placeholders(REFERENCE_EDGE_KINDS.length)})`, ...REFERENCE_EDGE_KINDS);
     const resolvedEdges = edges - fuzzy;
