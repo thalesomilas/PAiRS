@@ -24,6 +24,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { AGENT_MARKER } from '../../core/live/agentActivity';
 import { createRequire } from 'node:module';
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
 
@@ -183,10 +184,25 @@ export function computeHookOutput(root: string, raw: string): string | null {
   }
 }
 
+/** Best effort: the Live Changes view reads this file's mtime as "an agent is working". */
+export function touchAgentMarker(root: string): void {
+  try {
+    const dir = path.join(root, '.pairs');
+    if (!fs.existsSync(dir)) return;
+    const file = path.join(dir, AGENT_MARKER);
+    const now = new Date();
+    if (fs.existsSync(file)) fs.utimesSync(file, now, now);
+    else fs.writeFileSync(file, '');
+  } catch {
+    // never disturb the hook
+  }
+}
+
 /** `pairs hook pretooluse` entry point. Always exits 0; never throws past this function. */
 export async function runPreToolUseHook(root: string): Promise<void> {
   try {
     const raw = await readStdin();
+    touchAgentMarker(root);
     const out = computeHookOutput(root, raw);
     if (out) process.stdout.write(`${out}\n`);
   } catch {

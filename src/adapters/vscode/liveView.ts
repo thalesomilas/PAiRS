@@ -10,6 +10,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { AgentDetector, DEFAULT_IDLE_MS, sessionLabel, type Activity } from '../../core/live/agentActivity';
 import { ChangeTracker, type Scene, type Since } from '../../core/live/capture';
 import { liveChannel, type LiveChannel } from '../../core/live/channel';
 import { playerHtml } from '../../core/live/playerHtml';
@@ -21,6 +22,7 @@ import { monitorWorktrees, sourceReader, type WatchedTree, type WorktreeMonitor 
 import { listWorktrees, samePath } from '../../platform/gitWorktrees';
 import type { CodeStore } from '../../store/graph/codeStore';
 import { registerActivityView } from './activityView';
+import { registerAgentSignals } from './agentSignals';
 
 export interface LiveWorkspace {
   root: string;
@@ -80,10 +82,18 @@ export function registerLiveView(
   let review: Review | undefined;
   let refreshing = false;
   let stale = false;
+  const idleMs = (): number => Math.max(5, cfg().get<number>('agentIdleSeconds', DEFAULT_IDLE_MS / 1000)) * 1000;
+  const detector = new AgentDetector({ idleMs: idleMs() });
+  /** The agent session in view: started when an agent is detected, closed when it goes quiet. */
+  let session: { source: string; files: number; ended: boolean; reason: string } | undefined;
 
   const dirOf = (ws: LiveWorkspace): string => path.join(ws.pairsDir, 'recordings');
   const bufferSize = (): number => Math.max(0, cfg().get<number>('bufferScenes', 100));
   const post = (m: unknown): void => void panel?.webview.postMessage(m);
+  const announce = (): void => {
+    if (!session) return post({ type: 'session', text: '' });
+    post({ type: 'session', text: sessionLabel(session), ended: session.ended, reason: session.reason });
+  };
   const status = (): void => post({ type: 'status', recording, waiting: replay ? waiting : 0 });
 
   function folderLabel(ws: LiveWorkspace): string {
@@ -145,7 +155,9 @@ export function registerLiveView(
           continue;
         }
         review = buildReview(found, since, scope);
+        if (session) session.files = review.view.files;
         post({ type: 'review', view: review.view });
+        announce();
       }
     } catch (err) {
       warn(`live view: ${(err as Error).message}`);
@@ -163,7 +175,40 @@ export function registerLiveView(
       void refresh();
     }
     status();
+    announce();
   };
+
+  /** An agent started editing: take its session as the view, and show the panel if asked. Quiet for a person typing. */
+  function agentStarted(a: Activity): void {
+    if (!enabled()) return;
+    session = { source: a.source, files: session && !session.ended ? session.files : 0, ended: false, reason: a.reason };
+    mode = 'session';
+    replay = undefined;
+    if (panel || cfg().get<boolean>('agentReveal', true)) {
+      openPanel();
+      reset();
+    }
+  }
+
+  /** The agent has been quiet for the set time: the session stays on screen as a summary to review. */
+  function agentStopped(): void {
+    if (!session || session.ended) return;
+    session.ended = true;
+    for (const s of sources()) s.tracker.endSession();
+    announce();
+    void refresh();
+  }
+
+  detector.onChange((a) => {
+    if (a.state === 'agent') agentStarted(a);
+    else agentStopped();
+  });
+  registerAgentSignals(
+    context,
+    workspaces.map((w) => w.root),
+    detector,
+    enabled
+  );
 
   function startWorktrees(): void {
     if (monitor || !enabled() || !cfg().get<boolean>('worktrees', true) || !vscode.workspace.isTrusted) return;
@@ -194,6 +239,10 @@ export function registerLiveView(
     // Everything is marked, also what a scope had hidden: show it all again.
     scope = '';
     await Promise.all(selected().map((s) => s.tracker.markReviewed()));
+    if (session?.ended) {
+      session = undefined;
+      announce();
+    }
     await refresh();
   }
 
@@ -433,6 +482,7 @@ export function registerLiveView(
         if (!cfg().get<boolean>('worktrees', true)) void stopWorktrees().then(reset);
         else if (panel) startWorktrees();
       }
+      if (e.affectsConfiguration('pairs.liveView.agentIdleSeconds')) detector.setIdleMs(idleMs());
       if (e.affectsConfiguration('pairs.liveView.maxWorktrees')) void monitor?.poll();
       if (e.affectsConfiguration('pairs.liveView.record')) setRecording(cfg().get<boolean>('record', false) === true);
     })

@@ -178,6 +178,7 @@ export class ChangeTracker {
   private burst = newMark();
   /** Long-lived baselines for the net view. */
   private marks: Record<Since, Mark> = { reviewed: newMark(), session: newMark() };
+  private sessionEnded = false;
   private chain: Promise<unknown> = Promise.resolve();
   private seq = 0;
 
@@ -252,9 +253,19 @@ export class ChangeTracker {
     });
   }
 
+  /** An agent session closed: marking it reviewed also starts the session baseline again. */
+  endSession(): void {
+    this.sessionEnded = true;
+  }
+
   /** The developer has seen it all: the "since I last looked" baseline starts again. */
   markReviewed(): Promise<void> {
     return this.serial(async () => {
+      // An agent session that was closed is reviewed with it: the next one starts from here.
+      if (this.sessionEnded) {
+        this.marks.session = { files: new Map(this.burst.files), links: new Map(this.burst.links) };
+        this.sessionEnded = false;
+      }
       // Changes of a burst that is still open have not been shown yet.
       this.marks.reviewed = { files: new Map(this.burst.files), links: new Map(this.burst.links) };
     });
