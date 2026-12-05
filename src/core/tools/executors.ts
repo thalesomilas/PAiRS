@@ -18,6 +18,7 @@ import { hierarchy } from '../analyze/hierarchy';
 import { classDiagram, renderClassDiagram } from '../analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
+import { buildBrief, renderBrief } from '../analyze/brief';
 import { planRename, applyPlan } from './rename';
 import type { CodeToolInput, CodeToolName } from './tools';
 
@@ -925,6 +926,11 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const { page, note } = paginate(symbols, input.limit, 0, { max: 100, atLeast: symbols.length > PROBE_MAX.grep });
       return `${symbols.length > PROBE_MAX.grep ? `${PROBE_MAX.grep}+` : symbols.length} symbol(s) match "${input.pattern}"${mode}:\n` +
         page.map((s) => `  - ${cite(s)}`).join('\n') + note;
+    },
+
+    async brief() {
+      const b = await buildBrief(store);
+      return renderBrief(b);
     },
 
     async context_pack(input) {

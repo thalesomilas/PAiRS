@@ -39,6 +39,7 @@ import {
 } from '../../core/tools/executors';
 import type { CallGroup } from '../../core/tools/executors';
 import type { CodeToolInput } from '../../core/tools/tools';
+import { buildBrief } from '../../core/analyze/brief';
 
 // ---------------------------------------------------------------------------
 // Slim record shapes
@@ -582,6 +583,11 @@ export function jsonGrepSymbols(store: CodeStore, input: CodeToolInput<'grep_sym
       symbols: page.map((s) => slim(s)),
     };
   });
+}
+
+/** brief: the same derived data renderBrief() turns into prose, as structured JSON. */
+export async function jsonBrief(store: CodeStore, _input: CodeToolInput<'brief'>): Promise<unknown> {
+  return buildBrief(store);
 }
 
 /**

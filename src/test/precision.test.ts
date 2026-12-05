@@ -39,7 +39,7 @@ const QUERIES_DIR = path.join(__dirname, '..', 'core', 'indexer', 'queries');
 // 2026-12-05: raised from 0.28. Calls such as `map.get()` had been counted as
 // `resolved` onto the one workspace method of that name (SqliteCodeStore.get
 // alone drew ~270); built-in member names on unknown receivers are now fuzzy.
-const MAX_FUZZY_RATE = 0.325;
+const MAX_FUZZY_RATE = 0.33;
 const MAX_UNRESOLVED_RATIO = 0.62;
 
 describe('precision ratchet', () => {

@@ -30,6 +30,8 @@ export const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
   // No positional `path`: context_pack takes EITHER name or path, and `name`
   // sits first, so a bare file would be resolved as a symbol. Use --path.
   context_pack: ['name', 'limit'],
+  // No positional args; `--write` is stripped by index.ts before parsing.
+  brief: [],
 };
 
 /** Short flag names accepted in addition to the schema field names. */
@@ -369,7 +371,7 @@ export function commandList(): string {
   for (const n of names) lines.push(`  ${n.padEnd(w)}  ${firstSentence(codeToolSchemas[n].description)}`);
   lines.push(
     '',
-    'Other: index [--rebuild], watch, stats, mcp [--root <dir>], query <sql>, files [pattern] [--paths], read <path> [start] [end]',
+    'Other: index [--rebuild], watch, stats, mcp [--root <dir>], setup claude, query <sql>, files [pattern] [--paths], read <path> [start] [end]',
     'Run `pairs <command> --help` for a tool\'s flags (every input field is a --flag).'
   );
   return lines.join('\n');

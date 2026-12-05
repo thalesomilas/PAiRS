@@ -32,6 +32,7 @@ const DISPLAY = {
   rename_symbol: { name: 'pairs_rename_symbol', displayName: 'PAiRS: rename symbol', toolReferenceName: 'pairsRenameSymbol' },
   grep_symbols: { name: 'pairs_grep_symbols', displayName: 'PAiRS: search symbols by regex', toolReferenceName: 'pairsGrepSymbols' },
   context_pack: { name: 'pairs_context_pack', displayName: 'PAiRS: context pack (bundle)', toolReferenceName: 'pairsContextPack' },
+  brief: { name: 'pairs_brief', displayName: 'PAiRS: workspace brief (orientation)', toolReferenceName: 'pairsBrief' },
 };
 
 // Minimal zod -> VS Code inputSchema (JSON Schema subset) converter — only

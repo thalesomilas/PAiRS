@@ -26,6 +26,7 @@ description: Code-graph queries (definitions, callers, impact, outlines) via the
 
 | Need | Command |
 |---|---|
+| Orientation, first call of a session | \`pairs brief\` (\`--write\` also saves \`.pairs/BRIEF.md\`) |
 | Where is X defined | \`pairs find_symbol X --preview\` (not grep + Read) |
 | Shape of a file | \`pairs outline path\` (not Read) |
 | Signature, doc, members | \`pairs get_symbol X\` |
@@ -42,4 +43,6 @@ description: Code-graph queries (definitions, callers, impact, outlines) via the
 | Slice of a file | \`pairs read path [start] [end]\` |
 
 Also: \`pairs query '<sql>'\`, \`pairs stats\`, \`pairs index\`. "index is empty" means run \`pairs index\`.
+
+\`pairs setup claude\` wires an optional PreToolUse hook into \`.claude/settings.json\` that adds the graph's definition sites to a Grep of an indexed symbol. It fails open and never blocks the search.
 `;

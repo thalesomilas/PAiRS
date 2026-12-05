@@ -151,6 +151,8 @@ claude mcp add pairs -- pairs mcp
 
 Pass `--root <dir>` if the server should index a workspace other than its own cwd, e.g. `"args": ["mcp", "--root", "/path/to/repo"]`.
 
+**PreToolUse hook (nudge Claude Code off grep and onto the graph).** Run `pairs setup claude` once from your workspace root: it idempotently merges a `PreToolUse` hook into `.claude/settings.json` (preserves everything else already there — other hooks, permissions, etc. — and running it again is a no-op). After that, whenever Claude Code is about to run `Grep`, or a `Bash` command that's a plain `grep`/`rg` call, for a pattern that matches an indexed symbol, the hook adds a short note to the tool call with the symbol's definition site(s) and a one-line tip to use `pairs who_calls`/`impact` instead — without blocking or altering the grep itself. It fails open by design: any error, a missing index, or a non-identifier pattern (e.g. a regex) all just produce no output and exit 0, exactly as if the hook weren't installed. It never re-indexes and opens `.pairs/index.db` read-only, so it adds no meaningful latency.
+
 ## 3. Using the `pairs` CLI
 
 The extension bundles a CLI (`dist/cli.js`) for terminal use, CI pipelines, and Claude Code. If you have the repo/npm package rather than just the `.vsix`, it's exposed as the `pairs` binary. Commands work from any subdirectory or git worktree: the root is the nearest ancestor containing `.pairs/index.db` or `.git` (override with `--root` or `PAIRS_ROOT`). A linked worktree is seeded from the main worktree's index on first use.
@@ -168,6 +170,8 @@ pairs <command> [args]
 | `mcp` | `pairs mcp [--root <dir>]` | Runs PAiRS as an MCP server over stdio for any MCP-capable client (Claude Code, Cursor, Codex, Gemini CLI, …) — see §2. |
 | `files` | `pairs files [pattern] [--paths] [--naked]` | Lists/searches indexed non-source filenames (a glob like `*.txt` or `Pic*.svg`). `--paths` also matches against full paths. |
 | `read` | `pairs read <path> [startLine] [endLine]` | Prints a file, or a 1-indexed inclusive line range. Out-of-range values clamp rather than error. |
+| `setup claude` | `pairs setup claude` | Idempotently wires the PreToolUse hook (see §2) into `.claude/settings.json`, merging with whatever's already there. Safe to re-run. |
+| `hook pretooluse` | `pairs hook pretooluse` | The PreToolUse hook body itself (reads Claude Code's hook JSON from stdin). You don't run this directly — `pairs setup claude` wires it in. |
 
 Every tool below (`find_symbol` through `context_pack`) is also a subcommand: `pairs <tool> [args]`. **Output is compact prose by default** — the same text Copilot's Language Model Tools return (see §4). Pass `--json` for compact, slimmed JSON (no internal ids; default-valued fields omitted) to pipe into `jq` or a script, or `--pretty` for indented JSON. `--naked` is accepted and ignored (it was the old opt-in for prose). `pairs query` always prints JSON, compact unless `--pretty`.
 
@@ -179,6 +183,7 @@ These are the same operations, exposed as VS Code Language Model Tools (Copilot,
 
 | Tool | Purpose |
 |---|---|
+| `brief` | One-shot orientation of the whole indexed workspace: languages/size, detected subsystems (with hub symbols and dependency layer), likely entry points, cycle/drift counts, and 3 suggested next commands — entirely derived from the index, no LLM summarization. Call this **first, once per session**, instead of open-ended grep/Read exploration. Capped at ~6,000 characters. CLI: `pairs brief [--write] [--naked]` — `--write` also saves the prose to `.pairs/BRIEF.md`. |
 | `find_symbol` | Locate a symbol's definition(s) by name. Pass `preview: true` (CLI: `--preview`) to inline each hit's doc line and first body lines — usually removes the follow-up `Read`. |
 | `get_symbol` | Full declaration (signature, doc, span, members) without reading the whole file. |
 | `outline` | A file's symbols in order — its structural shape. |

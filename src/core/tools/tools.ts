@@ -206,6 +206,14 @@ export const codeToolSchemas = {
     }),
   },
 
+  brief: {
+    description:
+      'Workspace orientation in one call: languages, subsystems, entry points, cycles. Call ONCE per session.',
+    input: z.object({
+      workspaceFolder,
+    }),
+  },
+
   context_pack: {
     description:
       "One call bundling a symbol's or file's definition, callers, callees, type hierarchy and module deps. " +

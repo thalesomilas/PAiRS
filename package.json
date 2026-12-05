@@ -300,6 +300,7 @@
               "analyze",
               "rename_symbol",
               "grep_symbols",
+              "brief",
               "context_pack"
             ]
           },
@@ -964,6 +965,22 @@
           "required": [
             "pattern"
           ]
+        }
+      },
+      {
+        "name": "pairs_brief",
+        "displayName": "PAiRS: workspace brief (orientation)",
+        "toolReferenceName": "pairsBrief",
+        "modelDescription": "Workspace orientation in one call: languages, subsystems, entry points, cycles. Call ONCE per session.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Workspace folder name when several are open; default first."
+            }
+          }
         }
       },
       {

@@ -14,11 +14,15 @@ import * as path from 'node:path';
 import type { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
 import { commandList, parseToolArgs, toolHelp, wantsHelp } from './args';
 import { bootstrapCli, parseGlobalFlags, runIndexCommand, runWatchCommand } from './context';
+import { runPreToolUseHook } from './hook';
+import { setupClaude } from './setup';
+import { discoverWorkspaceRoot } from '../../platform/workspaceRoot';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
 import {
   jsonAnalyze,
+  jsonBrief,
   jsonClassDiagram,
   jsonContextPack,
   jsonDiffImpact,
@@ -78,6 +82,14 @@ async function renderToolJson(
   }
 }
 
+/** `pairs brief --write`: persists the prose brief to `.pairs/BRIEF.md` alongside the index it was derived from. */
+async function writeBriefFile(root: string, prose: string): Promise<void> {
+  const briefPath = path.join(root, '.pairs', 'BRIEF.md');
+  await fs.mkdir(path.dirname(briefPath), { recursive: true });
+  await fs.writeFile(briefPath, `${prose}\n`, 'utf8');
+  process.stderr.write(`Wrote ${path.relative(root, briefPath)}\n`);
+}
+
 async function main(): Promise<void> {
   // Global flags (--root, --no-refresh) are stripped before dispatch; root
   // discovery, seeding, auto-index/refresh and locking live in ./context.
@@ -101,6 +113,38 @@ async function main(): Promise<void> {
     const mcpArgs = globals.explicitRoot ? ["--root", globals.explicitRoot, ...rest] : rest;
     const result = spawnSync(process.execPath, [mcpEntry, ...mcpArgs], { stdio: "inherit" });
     process.exitCode = result.status ?? 1;
+    return;
+  }
+
+  // `hook`/`setup` are handled before the store is opened: the hook must
+  // stay read-only and silent when `.pairs/index.db` does not exist yet, and
+  // `setup` does not touch the index at all.
+  if (command === 'hook' || command === 'setup') {
+    const root = discoverWorkspaceRoot(process.cwd(), {
+      ...(globals.explicitRoot !== undefined ? { explicit: globals.explicitRoot } : {}),
+    });
+    if (command === 'hook') {
+      if (rest[0] === 'pretooluse') {
+        await runPreToolUseHook(root);
+        return;
+      }
+      process.stderr.write('Usage: pairs hook pretooluse\n');
+      process.exitCode = 1;
+      return;
+    }
+    if (rest[0] === 'claude') {
+      const result = await setupClaude(root);
+      if (result.created) {
+        process.stderr.write(`Created ${path.relative(root, result.settingsPath)} with the PAiRS PreToolUse hook.\n`);
+      } else if (result.changed) {
+        process.stderr.write(`Added the PAiRS PreToolUse hook to ${path.relative(root, result.settingsPath)}.\n`);
+      } else {
+        process.stderr.write(`${path.relative(root, result.settingsPath)} already has the PAiRS PreToolUse hook — no change.\n`);
+      }
+      return;
+    }
+    process.stderr.write('Usage: pairs setup claude\n');
+    process.exitCode = 1;
     return;
   }
 
@@ -134,11 +178,20 @@ async function main(): Promise<void> {
   }
   let toolName: CodeToolName | undefined;
   let toolRaw: Record<string, unknown> = {};
+  let writeBrief = false;
   if (isTool) {
     toolName = command as CodeToolName;
     if (wantsHelp(rest)) {
       process.stdout.write(`${toolHelp(toolName)}\n`);
       return;
+    }
+    // `brief --write` is a flag of this command, not a brief input field.
+    if (toolName === 'brief') {
+      const idx = rest.indexOf('--write');
+      if (idx !== -1) {
+        rest.splice(idx, 1);
+        writeBrief = true;
+      }
     }
     const parsedArgs = parseToolArgs(toolName, rest);
     if (!parsedArgs.ok) {
@@ -186,6 +239,9 @@ async function main(): Promise<void> {
   try {
     if (toolName !== undefined) {
       const parsed = codeToolSchemas[toolName].input.parse(toolRaw);
+      // BRIEF.md is always the prose form: it exists to be read by an agent
+      // once per session, not parsed as data (`--json` serves scripts).
+      if (writeBrief) await writeBriefFile(root, await (executors.brief as () => Promise<string>)());
       if (wantJson) {
         const data = await renderToolJson(store, root, toolName, parsed, readSource);
         process.stdout.write(`${stringify(data)}\n`);
