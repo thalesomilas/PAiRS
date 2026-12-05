@@ -169,9 +169,9 @@ describe('tool executors', () => {
     expect(out).toMatch(/dead-code candidate|No dead-code/);
   });
 
-  it('module_map renders subsystems and drift', async () => {
+  it('module_map renders modules by layer', async () => {
     const out = await x.module_map({ limit: 20, resolution: 1 });
-    expect(out).toMatch(/subsystem|No inter-module/);
+    expect(out).toMatch(/Modules \(by layer\)/);
   });
 });
 

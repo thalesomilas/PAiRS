@@ -263,7 +263,11 @@ async function resolveOne(
     return {
       message:
         `"${name}" is ambiguous (${cands.length} definitions). Re-call qualified:\n` +
-        cands.map((c) => `  - ${cite(c)}`).join('\n'),
+        cands
+          .slice(0, AMBIGUOUS_MAX)
+          .map((c) => `  - ${cite(c)}`)
+          .join('\n') +
+        (cands.length > AMBIGUOUS_MAX ? `\n  … +${cands.length - AMBIGUOUS_MAX} more (pass \`path\` to narrow)` : ''),
     };
   }
   if (hit.length === 0) return { message: await symbolMiss(store, name) };
@@ -490,9 +494,7 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
   };
 
   const head =
-    `${map.modules.length} modules in ${map.clusters.length} subsystem(s); ` +
-    `drift ${(map.driftRatio * 100).toFixed(0)}% of dependency weight crosses subsystem boundaries; ` +
-    `layout agreement ${(map.layoutDrift * 100).toFixed(0)}% (how well detected subsystems match the folder layout).\n` +
+    `${map.modules.length} modules.\n` +
     `Per module: L = dependency layer (0 = depends on nothing), ↻ = in a cycle (layer shared with it), ` +
     `← fan-in (modules depending on it), → fan-out.`;
 
@@ -516,18 +518,6 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
         .join('\n') +
       foot(map.cycleCuts.length)
     : '';
-
-  const tagMods = (mods: string[]): string =>
-    mods.length > MODS_PER_LINE
-      ? `${mods.slice(0, MODS_PER_LINE).map(tag).join(', ')}, … +${mods.length - MODS_PER_LINE} more`
-      : mods.map(tag).join(', ');
-  const clusters =
-    `\n\nSubsystems:\n` +
-    map.clusters
-      .slice(0, limit)
-      .map((c, i) => `  subsystem ${i + 1} (${c.modules.length}): ${tagMods(c.modules)}`)
-      .join('\n') +
-    foot(map.clusters.length);
 
   // Foundations: everyone depends on them, so a change there is the widest
   // blast radius in the repo. Bottlenecks both serve and consume heavily —
@@ -553,25 +543,27 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
     .map((m) => `  - ${m.module} (${m.files} files, cohesion ${m.cohesion!.toFixed(2)})`)
     .join('\n');
 
-  const drift = map.drift.length
-    ? `\n\nCross-subsystem edges (drift, heaviest first):\n` +
-      map.drift.slice(0, limit).map((e) => `  - ${e.from} → ${e.to}  (×${e.weight})`).join('\n') +
-      foot(map.drift.length)
-    : '\n\nNo cross-subsystem drift.';
-
   return (
     head +
     cycles +
-    clusters +
+    `\n\nModules (by layer):\n  ` +
+    [...map.metrics]
+      .sort((x, y) => x.layer - y.layer || x.module.localeCompare(y.module))
+      .slice(0, limit)
+      .map((m) => tag(m.module))
+      .join(', ') +
+    foot(map.metrics.length) +
     (foundations ? `\n\nMost depended-on (widest blast radius):\n${foundations}` : '') +
     (bottlenecks ? `\n\nBottlenecks (serve and consume heavily — hardest to layer):\n${bottlenecks}` : '') +
-    (scattered ? `\n\nLow cohesion (files barely reference each other — may not be one module):\n${scattered}` : '') +
-    drift
+    (scattered ? `\n\nLow cohesion (files barely reference each other — may not be one module):\n${scattered}` : '')
   );
 }
 
 /** `limit` the store is asked for when the caller only needs to know whether more rows exist. */
 const PROBE_MAX = { analyze: 100, grep: 100, fileDeps: 200, cycles: 100 } as const;
+
+/** Candidates listed for an ambiguous name; common names (`get`, `render`) have hundreds. */
+const AMBIGUOUS_MAX = 10;
 
 /** Cycle members shown per line; a 40-module SCC is noise past this. */
 const CYCLE_MEMBERS_MAX = 12;
