@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report security issues privately through GitHub's
-[private vulnerability reporting](https://github.com/akharon/PAiRS/security/advisories/new)
+[private vulnerability reporting](https://github.com/thalesomilas/PAiRS/security/advisories/new)
 rather than a public issue. Expect an acknowledgement within a few days.
 
 ## Scope notes

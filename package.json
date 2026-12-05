@@ -1,9 +1,9 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "0.28.3",
+  "version": "0.28.4",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
-  "publisher": "mkyr",
+  "publisher": "ThalesoMilas",
   "license": "MIT",
   "author": "Mustafa Kiyar",
   "categories": [
@@ -27,12 +27,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/akharon/PAiRS.git",
-    "directory": "PAiRS"
+    "url": "https://github.com/thalesomilas/PAiRS.git"
   },
-  "homepage": "https://github.com/akharon/PAiRS/tree/main#readme",
+  "homepage": "https://github.com/thalesomilas/PAiRS/tree/main#readme",
   "bugs": {
-    "url": "https://github.com/akharon/PAiRS/issues"
+    "url": "https://github.com/thalesomilas/PAiRS/issues"
   },
   "icon": "assets/icon.png",
   "galleryBanner": {
@@ -809,7 +808,7 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm test",
     "vscode:prepublish": "npm run build",
-    "package": "vsce package --no-dependencies --baseContentUrl https://github.com/akharon/PAiRS/blob/main --baseImagesUrl https://github.com/akharon/PAiRS/raw/main",
+    "package": "vsce package --no-dependencies --baseContentUrl https://github.com/thalesomilas/PAiRS/blob/main --baseImagesUrl https://github.com/thalesomilas/PAiRS/raw/main",
     "install:vscode": "bash scripts/install.sh",
     "link-cli": "node scripts/link-cli.mjs",
     "unlink-cli": "node scripts/unlink-cli.mjs"

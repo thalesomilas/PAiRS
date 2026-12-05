@@ -29,3 +29,5 @@ Press `F5` in VS Code with the repo root open to launch an Extension Development
 1. Update `CHANGELOG.md` and bump `version` in `package.json` (`npm install --package-lock-only`).
 2. Merge to `main`, then `git tag pairs-v<version> && git push origin pairs-v<version>`.
 3. The release workflow verifies the tag, builds, publishes to the registries whose token secrets are set (`VSCE_PAT`, `OVSX_PAT`) and attaches the `.vsix` to a GitHub release.
+
+The Marketplace publisher is `ThalesoMilas` (`package.json` → `publisher`). `VSCE_PAT` must be an Azure DevOps token with **Marketplace → Manage** scope for that publisher. Marketplace versions are immutable, so a published version number is never reused.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.4
+
+### Marketplace readiness
+
+- Publisher is `ThalesoMilas` (Marketplace ID `ThalesoMilas.pairs`); repository, homepage and issue links point to `github.com/thalesomilas/PAiRS`.
+- Manifest cleanup: removed the stale `repository.directory` from the root move; README badges and install steps use the new ID.
+- Release docs: `VSCE_PAT` needs Marketplace → Manage scope for the `ThalesoMilas` publisher.
+
 ## 0.28.3
 
 ### Fixes and tests

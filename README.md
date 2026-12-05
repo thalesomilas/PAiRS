@@ -1,8 +1,8 @@
 ﻿# PAiRS
 
-[![Marketplace](https://img.shields.io/visual-studio-marketplace/v/mkyr.pairs?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=mkyr.pairs)
-[![Installs](https://img.shields.io/visual-studio-marketplace/i/mkyr.pairs)](https://marketplace.visualstudio.com/items?itemName=mkyr.pairs)
-[![CI](https://github.com/akharon/PAiRS/actions/workflows/pairs-ci.yml/badge.svg)](https://github.com/akharon/PAiRS/actions/workflows/pairs-ci.yml)
+[![Marketplace](https://img.shields.io/visual-studio-marketplace/v/ThalesoMilas.pairs?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=ThalesoMilas.pairs)
+[![Installs](https://img.shields.io/visual-studio-marketplace/i/ThalesoMilas.pairs)](https://marketplace.visualstudio.com/items?itemName=ThalesoMilas.pairs)
+[![CI](https://github.com/thalesomilas/PAiRS/actions/workflows/pairs-ci.yml/badge.svg)](https://github.com/thalesomilas/PAiRS/actions/workflows/pairs-ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Derived code-graph index for AI coding agents.**
@@ -36,7 +36,7 @@ Every command prints compact prose by default (cheapest for agents and humans); 
 **Requirements:** VS Code 1.101 or newer. Nothing else to install — the extension bundles its parsers and runs the CLI on VS Code's own runtime, so no separate Node.js is needed. Works on Windows, macOS and Linux (one platform-independent package).
 
 1. Open VS Code → **Extensions** (`Ctrl+Shift+X` / `Cmd+Shift+X`).
-2. Search for **PAiRS** and install (or install the `.vsix` directly: `code --install-extension pairs-<version>.vsix`).
+2. Search for **PAiRS** and install (publisher `ThalesoMilas`, ID `ThalesoMilas.pairs`), or install the `.vsix` directly: `code --install-extension pairs-<version>.vsix`.
 3. **Reload the window** if prompted.
 4. Open a workspace folder — PAiRS activates automatically (`onStartupFinished`) and indexes it in the background. Progress shows in the bottom-right notification area.
 
@@ -177,7 +177,7 @@ Make sure `~/.local/bin` (`%LOCALAPPDATA%\Pairs\bin` on Windows) is on `PATH`, t
 **Node version errors when building/running from source**
 The store uses Node's built-in `node:sqlite`, which requires **Node ≥ 22**.
 
-Still stuck? [Open an issue](https://github.com/akharon/PAiRS/issues/new/choose) with the PAiRS version, your OS and the output of `pairs stats`.
+Still stuck? [Open an issue](https://github.com/thalesomilas/PAiRS/issues/new/choose) with the PAiRS version, your OS and the output of `pairs stats`.
 
 ## 7. Building from source
 
@@ -192,8 +192,8 @@ npm run install:vscode # build + test + package + code --install-extension, end 
 npm run link-cli       # optional: put the dev `pairs` on PATH (npm run unlink-cli to remove)
 ```
 
-The first build compiles the GDScript grammar to wasm (no prebuilt exists), which downloads a small toolchain once and caches the result. See [CONTRIBUTING](https://github.com/akharon/PAiRS/blob/main/.github/CONTRIBUTING.md).
+The first build compiles the GDScript grammar to wasm (no prebuilt exists), which downloads a small toolchain once and caches the result. See [CONTRIBUTING](https://github.com/thalesomilas/PAiRS/blob/main/.github/CONTRIBUTING.md).
 
 ---
 
-**License:** [MIT](LICENSE) | **Changelog:** [CHANGELOG.md](CHANGELOG.md) | **GitHub:** [akharon/PAiRS](https://github.com/akharon/PAiRS)
+**License:** [MIT](LICENSE) | **Changelog:** [CHANGELOG.md](CHANGELOG.md) | **GitHub:** [thalesomilas/PAiRS](https://github.com/thalesomilas/PAiRS)
