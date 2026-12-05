@@ -89,6 +89,21 @@ async function main(): Promise<void> {
   }
   const { command, rest } = globals;
 
+  // `pairs mcp` hands off to the separate dist/mcp-server.js bundle instead
+  // of running in this process: the MCP SDK is kept out of the plain CLI
+  // bundle (see esbuild.mjs), and the MCP server manages its own store/watch
+  // lifecycle (adapters/mcp/serverCli.ts). Handled before the bootstrap below,
+  // so this process never opens a store it will not use. --root was already
+  // stripped by parseGlobalFlags, so pass it back through.
+  if (command === "mcp") {
+    const { spawnSync } = await import("node:child_process");
+    const mcpEntry = path.join(__dirname, "mcp-server.js");
+    const mcpArgs = globals.explicitRoot ? ["--root", globals.explicitRoot, ...rest] : rest;
+    const result = spawnSync(process.execPath, [mcpEntry, ...mcpArgs], { stdio: "inherit" });
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+
   // Output mode. Prose is the default (what agents read most reliably, and the
   // cheapest in tokens); `--json` is compact JSON, `--pretty` indented. `--naked`
   // (the old opt-in for prose) is accepted and ignored. Stripped here, before

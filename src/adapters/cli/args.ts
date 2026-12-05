@@ -369,7 +369,7 @@ export function commandList(): string {
   for (const n of names) lines.push(`  ${n.padEnd(w)}  ${firstSentence(codeToolSchemas[n].description)}`);
   lines.push(
     '',
-    'Other: index [--rebuild], watch, stats, query <sql>, files [pattern] [--paths], read <path> [start] [end]',
+    'Other: index [--rebuild], watch, stats, mcp [--root <dir>], query <sql>, files [pattern] [--paths], read <path> [start] [end]',
     'Run `pairs <command> --help` for a tool\'s flags (every input field is a --flag).'
   );
   return lines.join('\n');
