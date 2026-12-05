@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.29.0
+
+### Agent integration
+
+- `pairs mcp`: a Model Context Protocol server over stdio, exposing the same code tools to any MCP client (bundled as `dist/mcp-server.js`).
+- `pairs brief`: one-call workspace orientation (languages, subsystems, entry points, cycles); `--write` saves it to `.pairs/BRIEF.md`.
+- `pairs setup claude` wires an optional Claude Code PreToolUse hook (`.claude/settings.json`). When a Grep names an indexed symbol, the hook adds the graph's definition sites to the search. It fails open and never blocks the search.
+
+### Resolution
+
+- Method calls through a receiver whose type is known resolve `resolved`: an interface-typed receiver or parameter, a constructor parameter property, a `new Foo()` local, and `const x = await Static.factory()`. Interface members are indexed for this. Index schema v14; indexes rebuild once.
 
 ### Fixed
 
