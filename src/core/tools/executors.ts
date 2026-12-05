@@ -487,10 +487,10 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
     return k ? `${m} (L${k.layer}${inCycle.has(m) ? '↻' : ''} ←${k.fanIn} →${k.fanOut})` : m;
   };
 
+  const layerCount = map.metrics.length ? Math.max(...map.metrics.map((m) => m.layer)) + 1 : 0;
   const head =
-    `${map.modules.length} modules in ${map.clusters.length} subsystem(s); ` +
-    `drift ${(map.driftRatio * 100).toFixed(0)}% of dependency weight crosses subsystem boundaries; ` +
-    `layout agreement ${(map.layoutDrift * 100).toFixed(0)}% (how well detected subsystems match the folder layout).\n` +
+    `${map.modules.length} modules, ${map.cycles.length} cycle(s), ${layerCount} dependency layer(s) ` +
+    `(tests, fixtures and scripts excluded).\n` +
     `Per module: L = dependency layer (0 = depends on nothing), ↻ = in a cycle (layer shared with it), ` +
     `← fan-in (modules depending on it), → fan-out.`;
 
@@ -520,7 +520,9 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
       ? `${mods.slice(0, MODS_PER_LINE).map(tag).join(', ')}, … +${mods.length - MODS_PER_LINE} more`
       : mods.map(tag).join(', ');
   const clusters =
-    `\n\nSubsystems:\n` +
+    `\n\nSubsystems (secondary — Louvain clustering; ${map.clusters.length} found, ` +
+    `drift ${(map.driftRatio * 100).toFixed(0)}% of dependency weight crosses subsystem boundaries, ` +
+    `layout agreement ${(map.layoutDrift * 100).toFixed(0)}% with the folder layout):\n` +
     map.clusters
       .slice(0, limit)
       .map((c, i) => `  subsystem ${i + 1} (${c.modules.length}): ${tagMods(c.modules)}`)
@@ -557,9 +559,22 @@ function renderModuleMap(map: ModuleMap, limit: number): string {
       foot(map.drift.length)
     : '\n\nNo cross-subsystem drift.';
 
+  const byLayer = new Map<number, string[]>();
+  for (const m of map.metrics) byLayer.set(m.layer, [...(byLayer.get(m.layer) ?? []), m.module]);
+  const layers = byLayer.size
+    ? `\n\nLayers (0 = depends on nothing):\n` +
+      [...byLayer.entries()]
+        .sort((a, b) => b[0] - a[0])
+        .slice(0, limit)
+        .map(([l, mods]) => `  L${l} (${mods.length}): ${tagMods(mods.sort())}`)
+        .join('\n') +
+      foot(byLayer.size)
+    : '';
+
   return (
     head +
     cycles +
+    layers +
     clusters +
     (foundations ? `\n\nMost depended-on (widest blast radius):\n${foundations}` : '') +
     (bottlenecks ? `\n\nBottlenecks (serve and consume heavily — hardest to layer):\n${bottlenecks}` : '') +

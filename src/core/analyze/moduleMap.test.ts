@@ -144,3 +144,29 @@ describe('moduleMap on a flat project', () => {
     expect(map.modules).toContain('src');
   });
 });
+
+describe('moduleMap excludes tests, fixtures and scripts', () => {
+  it('isNonModuleFile matches test/fixture/script dirs and *.test.* files', async () => {
+    const { isNonModuleFile } = await import('./moduleMap');
+    for (const f of ['test/a.ts', 'src/tests/a.ts', 'src/x/fixtures/a.ts', 'src/__tests__/a.ts', 'scripts/build.ts', 'src/a.test.ts', 'src/a.spec.ts']) {
+      expect(isNonModuleFile(f)).toBe(true);
+    }
+    for (const f of ['src/a.ts', 'src/latest/a.ts', 'src/contest/a.ts', 'src/fixturesque/a.ts']) {
+      expect(isNonModuleFile(f)).toBe(false);
+    }
+  });
+
+  it('drops them from modules and edges', async () => {
+    const { indexProject } = await import('../../test/indexProject');
+    const { moduleMap } = await import('./moduleMap');
+    const { store } = await indexProject({
+      'src/core/a.ts': 'export function a(): number { return 1; }\n',
+      'src/app/b.ts': "import { a } from '../core/a';\nexport function b(): number { return a(); }\n",
+      'src/app/b.test.ts': "import { b } from './b';\nexport function t(): number { return b(); }\n",
+      'src/test/fixtures/f.ts': "import { a } from '../../core/a';\nexport function f(): number { return a(); }\n",
+      'scripts/s.ts': "import { a } from '../src/core/a';\nexport function s(): number { return a(); }\n",
+    });
+    const map = await moduleMap(store);
+    expect(map.modules).toEqual(['src/app', 'src/core']);
+  });
+});

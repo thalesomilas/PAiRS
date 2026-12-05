@@ -127,6 +127,7 @@ export const SCHEMA_INDEXES: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_symbol_file ON Symbol(file)`,
   `CREATE INDEX IF NOT EXISTS idx_symbol_fileId ON Symbol(fileId)`,
   `CREATE INDEX IF NOT EXISTS idx_symbol_name ON Symbol(name)`,
+  `CREATE INDEX IF NOT EXISTS idx_symbol_name_lower ON Symbol(LOWER(name))`,
   `CREATE INDEX IF NOT EXISTS idx_symbol_qualified ON Symbol(qualified)`,
   `CREATE INDEX IF NOT EXISTS idx_symbol_parent ON Symbol(parentId)`,
   // Forward lookups (`src IN (...)`) are served by the Edge primary key.

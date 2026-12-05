@@ -1461,16 +1461,33 @@ export class SqliteCodeStore implements CodeStore {
     const q = bareName(name);
     if (!q) return [];
     const esc = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const ql = q.toLowerCase();
     const cands = new Set<string>();
-    // Equal-ignoring-case / prefix / substring in one bounded scan.
-    const like = q.length >= 3 ? `%${esc(q)}%` : `${esc(q)}%`;
-    for (const r of this.all(`SELECT DISTINCT name FROM Symbol WHERE name LIKE ? ESCAPE '\\' LIMIT 300`, like)) cands.add(String(r.name));
-    // Typos: same first letter, similar length. Capped so a huge repo never loads every symbol.
-    const d = maxTypoDistance(q.length);
-    const first = q[0]!.toLowerCase();
+    // Staged, cheapest first. Ranking is tiered (equal/prefix < substring <
+    // typo), so a later stage can never displace a full earlier one.
+    // Stage 1: case-insensitive prefix as an index range scan on LOWER(name).
     for (const r of this.all(
-      `SELECT DISTINCT name FROM Symbol WHERE LOWER(SUBSTR(name, 1, 1)) = ? AND LENGTH(name) BETWEEN ? AND ? LIMIT 2000`,
+      `SELECT DISTINCT name FROM Symbol WHERE LOWER(name) >= ? AND LOWER(name) < ? LIMIT 300`,
+      ql,
+      ql + '\uffff'
+    )) {
+      cands.add(String(r.name));
+    }
+    let ranked = rankNameSuggestions(name, cands, limit);
+    if (ranked.length >= limit) return ranked;
+    // Stage 2: substring (unanchored, so a bounded scan) — only when the prefix hits fell short.
+    if (q.length >= 3) {
+      for (const r of this.all(`SELECT DISTINCT name FROM Symbol WHERE name LIKE ? ESCAPE '\\' LIMIT 300`, `%${esc(q)}%`)) cands.add(String(r.name));
+      ranked = rankNameSuggestions(name, cands, limit);
+      if (ranked.length >= limit) return ranked;
+    }
+    // Stage 3: typos — same first letter (index range) and similar length.
+    const d = maxTypoDistance(q.length);
+    const first = ql[0]!;
+    for (const r of this.all(
+      `SELECT DISTINCT name FROM Symbol WHERE LOWER(name) >= ? AND LOWER(name) < ? AND LENGTH(name) BETWEEN ? AND ? LIMIT 2000`,
       first,
+      first + '\uffff',
       Math.max(1, q.length - d),
       q.length + d
     )) {
@@ -1650,23 +1667,28 @@ export class SqliteCodeStore implements CodeStore {
       args.push(...filter.kinds);
     }
     if (filter.includeExported !== true) conds.push(`s.exported = 0`);
+    // Entry points, test files and unprovable kinds are not dead code even
+    // with zero callers — filtered in SQL so OFFSET/LIMIT apply to real rows.
+    const entry = [...ENTRY_POINT_NAMES];
+    const unprovable = [...SqliteCodeStore.DEAD_CODE_UNPROVABLE_KINDS];
+    conds.push(`s.name NOT IN (${placeholders(entry.length)})`);
+    args.push(...entry);
+    conds.push(`NOT regexp_matches(s.file, ?)`);
+    args.push(TEST_PATH_REGEX);
+    conds.push(`s.kind NOT IN (${placeholders(unprovable.length)})`);
+    args.push(...unprovable);
+    conds.push(`NOT (s.kind = 'method' AND s.name = 'constructor')`);
     const rows = this.all(
-      `SELECT ${SYMBOL_COLS} FROM Symbol s WHERE ${conds.join(' AND ')} ORDER BY s.file, s.startLine`,
-      ...args
+      `SELECT ${SYMBOL_COLS} FROM Symbol s WHERE ${conds.join(' AND ')} ORDER BY s.file, s.startLine LIMIT ? OFFSET ?`,
+      ...args,
+      filter.limit ?? -1,
+      filter.offset ?? 0
     );
-    const out: DeadCodeCandidate[] = [];
-    for (const r of rows) {
+    return rows.map((r) => {
       const rec = toSymbolRecord(r);
-      // Entry points and test items are not dead code even with zero callers.
-      if (ENTRY_POINT_NAMES.has(rec.name)) continue;
-      if (isTestPath(rec.file)) continue;
-      if (SqliteCodeStore.DEAD_CODE_UNPROVABLE_KINDS.has(rec.kind)) continue;
-      if (SqliteCodeStore.isUnprovableByName(rec)) continue;
       const note = rec.exported ? 'exported' : SqliteCodeStore.DEAD_CODE_TYPE_ONLY_KINDS.has(rec.kind) ? 'type-only' : null;
-      out.push({ symbol: rec, note });
-    }
-    const offset = filter.offset ?? 0;
-    return out.slice(offset, filter.limit === undefined ? undefined : offset + filter.limit);
+      return { symbol: rec, note };
+    });
   }
 
   async fileEdges(path: string, direction: 'imports' | 'importers', opts?: { transitive?: boolean; maxDepth?: number; limit?: number }): Promise<FileDep[]> {
@@ -1712,12 +1734,14 @@ export class SqliteCodeStore implements CodeStore {
        WHERE ${conds.join(' AND ')}
        GROUP BY s.id
        HAVING fanOut >= ?
-       ORDER BY fanOut DESC, s.file, s.startLine`,
+       ORDER BY fanOut DESC, s.file, s.startLine
+       LIMIT ? OFFSET ?`,
       ...args,
-      query.threshold ?? 1
+      query.threshold ?? 1,
+      query.limit ?? -1,
+      query.offset ?? 0
     );
-    const offset = query.offset ?? 0;
-    return rows.slice(offset, query.limit === undefined ? undefined : offset + query.limit).map(toSymbolRecord);
+    return rows.map(toSymbolRecord);
   }
 
   async untested(filter: { pathPrefix?: string; excludePath?: string; limit?: number; offset?: number }): Promise<SymbolRecord[]> {
@@ -1737,10 +1761,17 @@ export class SqliteCodeStore implements CodeStore {
                    WHERE e.dst = s.id AND regexp_matches(t.file, ?))`
     );
     args.push(TEST_PATH_REGEX);
-    const rows = this.all(`SELECT ${SYMBOL_COLS} FROM Symbol s WHERE ${conds.join(' AND ')} ORDER BY s.file, s.startLine`, ...args);
-    const out = rows.map(toSymbolRecord).filter((s) => !isTestPath(s.file) && !ENTRY_POINT_NAMES.has(s.name));
-    const offset = filter.offset ?? 0;
-    return out.slice(offset, filter.limit === undefined ? undefined : offset + filter.limit);
+    // Symbols in test files and entry points are never "untested" — filtered in SQL.
+    const entry = [...ENTRY_POINT_NAMES];
+    conds.push(`NOT regexp_matches(s.file, ?)`, `s.name NOT IN (${placeholders(entry.length)})`);
+    args.push(TEST_PATH_REGEX, ...entry);
+    const rows = this.all(
+      `SELECT ${SYMBOL_COLS} FROM Symbol s WHERE ${conds.join(' AND ')} ORDER BY s.file, s.startLine LIMIT ? OFFSET ?`,
+      ...args,
+      filter.limit ?? -1,
+      filter.offset ?? 0
+    );
+    return rows.map(toSymbolRecord);
   }
 
   async findCycles(opts: { edge: EdgeKind; scope: 'module' | 'type'; pathPrefix?: string; limit?: number; confirmedOnly?: boolean; excludeTest?: boolean }): Promise<string[][]> {

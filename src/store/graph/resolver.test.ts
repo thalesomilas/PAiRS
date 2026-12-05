@@ -850,3 +850,35 @@ describe('in-memory symbol mirror stays consistent across re-apply and remove', 
     expect(edges).toHaveLength(0); // beta gone → parked as pending, not resolved via stale mirror
   });
 });
+
+describe('hotspots/unreferenced/untested paginate in SQL', () => {
+  let store: CodeStore;
+  beforeAll(async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pairs-page-'));
+    store = await SqliteCodeStore.open(path.join(dir, 'graph.db'), nodeSqlDriver);
+    const fns = ['a1', 'a2', 'a3', 'main', 'constructor'].map((n, i) => ({
+      ...sym(n, n, n === 'constructor' ? 'method' : 'function'),
+      startLine: i + 1,
+      endLine: i + 1,
+    }));
+    await store.applyExtraction(extraction('src/p.ts', fns));
+    await store.applyExtraction(extraction('src/p.test.ts', [sym('inTest', 'inTest', 'function')]));
+  });
+
+  it('unreferenced excludes entry points/tests/constructors and honours offset+limit', async () => {
+    const all = (await store.unreferenced({ includeExported: true })).map((c) => c.symbol.name);
+    expect(all).toEqual(['a1', 'a2', 'a3']);
+    expect((await store.unreferenced({ includeExported: true, offset: 1, limit: 1 })).map((c) => c.symbol.name)).toEqual(['a2']);
+  });
+
+  it('untested honours offset+limit and excludes entry points/test files', async () => {
+    const all = (await store.untested({})).map((s) => s.name);
+    expect(all).not.toContain('main');
+    expect(all).not.toContain('inTest');
+    expect((await store.untested({ offset: 1, limit: 1 })).map((s) => s.name)).toEqual(all.slice(1, 2));
+  });
+
+  it('hotspots with no CALLS edges is empty and accepts limit/offset', async () => {
+    expect(await store.hotspots({ limit: 5, offset: 0 })).toEqual([]);
+  });
+});
