@@ -138,6 +138,8 @@ export interface CodeStore {
    * listWorkspaceFiles for File), so there is no incremental variant.
    */
   replaceNamedFiles(entries: Array<{ path: string; name: string; mtimeMs: number; size: number }>): Promise<void>;
+  /** Drop one NamedFile row by workspace-relative path. No-op if unknown. */
+  removeNamedFile(path: string): Promise<void>;
   /** All indexed non-source filenames, ordered by path. */
   listNamedFiles(): Promise<NamedFileRecord[]>;
   /**
