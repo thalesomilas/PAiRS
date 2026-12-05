@@ -102,6 +102,8 @@ async function whileBusy<T>(ws: Workspace, op: () => Promise<T>): Promise<T> {
 let statusBar: vscode.StatusBarItem | undefined;
 /** The "PAiRS" log channel; created on activation. */
 let log: vscode.LogOutputChannel | undefined;
+/** Per-folder watch queues; deactivate awaits their pending flushes. */
+const watchQueues: WatchQueue[] = [];
 /** One module-map panel per workspace folder name. */
 const moduleMapPanels = new Map<string, vscode.WebviewPanel>();
 // Module-level so reindex()/rebuildIndex() (which act on one Workspace) can
@@ -599,7 +601,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         clearIdle();
         idleTimer = setTimeout(() => releaseMemory(ws), IDLE_RELEASE_MS);
       },
+    }, 150, {
+      onError: (err) => log?.error(`[${ws.name}] watch flush failed: ${err.message}`),
     });
+    watchQueues.push(queue);
     context.subscriptions.push({ dispose: () => queue.dispose() });
     const srcWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*'));
     // Same exclusion rules as the full-index walker (SKIP_DIRS, dot-dirs,
@@ -664,6 +669,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   void ensureCliLinked(context.extensionPath);
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
   // Subscriptions handle disposal of the store, parsers and status bar.
+  // Pending watch flushes land first, so the store is not closed mid-write.
+  await Promise.all(watchQueues.map((q) => q.dispose()));
 }

@@ -121,10 +121,10 @@ export function monitorWorktrees(opts: MonitorOptions): WorktreeMonitor {
         if (closed) return;
         closed = true;
         stop();
-        channel.dispose();
-        queue.dispose();
         await ready.catch(() => undefined);
-        await queue.settle().catch(() => undefined);
+        // Flushes pending work (indexFile/removeFile no-op once closed) and waits for the chain.
+        await queue.dispose();
+        channel.dispose();
         store.dispose();
         parsers.dispose();
       },
@@ -161,6 +161,8 @@ export function monitorWorktrees(opts: MonitorOptions): WorktreeMonitor {
       },
       onFlushed: () => channel.flushed(),
       onError: (p, err) => opts.warn(`worktree ${wt.name}: ${p}: ${err.message}`),
+    }, 150, {
+      onError: (err) => opts.warn(`worktree ${wt.name}: watch flush failed: ${err.message}`),
     });
     // Watching starts before indexing, so nothing written meanwhile is lost.
     const stop = nodeWatchWorkspace(wt.root, { changed: (p) => queue.changed(p), deleted: (p) => queue.deleted(p) });

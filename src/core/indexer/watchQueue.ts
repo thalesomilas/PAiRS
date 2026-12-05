@@ -22,6 +22,18 @@ export interface WatchSink {
   onFlushError?(err: Error): void;
 }
 
+export interface WatchQueueOptions {
+  /**
+   * Receives flush-level failures that no per-path or sink hook handled: a
+   * throwing onFlushStart, a throwing sink.onError, onFlushed without an
+   * onFlushError, and anything else that would otherwise be lost. Per-path
+   * errors still go to sink.onError. Default: console.error with a
+   * "[pairs] watch flush failed:" prefix. A throw from this callback falls
+   * back to the default.
+   */
+  onError?(err: Error): void;
+}
+
 export class WatchQueue {
   private pending = new Map<string, 'change' | 'delete'>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -30,7 +42,8 @@ export class WatchQueue {
 
   constructor(
     private readonly sink: WatchSink,
-    private readonly debounceMs = 150
+    private readonly debounceMs = 150,
+    private readonly options: WatchQueueOptions = {}
   ) {}
 
   /** File created or modified. */
@@ -60,11 +73,17 @@ export class WatchQueue {
     await this.flushChain;
   }
 
-  dispose(): void {
+  /**
+   * Stops accepting events, cancels the debounce timer, indexes whatever is
+   * still pending, and resolves once the flush chain (including any flush
+   * already in flight) has settled. Idempotent.
+   */
+  async dispose(): Promise<void> {
     this.disposed = true;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    this.pending.clear();
+    this.enqueueFlush(); // no-op when nothing is pending
+    await this.flushChain;
   }
 
   private arm(): void {
@@ -85,8 +104,9 @@ export class WatchQueue {
       try {
         const of = (k: 'change' | 'delete'): string[] => [...batch].filter(([, v]) => v === k).map(([p]) => p);
         await this.sink.onFlushStart?.(of('change'), of('delete'));
-      } catch {
-        /* observers must never block indexing */
+      } catch (err) {
+        // Observers must never block indexing, but their failure is still reported.
+        this.report(err);
       }
       for (const [path, kind] of batch) {
         try {
@@ -98,22 +118,45 @@ export class WatchQueue {
             changed.push(path);
           }
         } catch (err) {
-          this.sink.onError?.(path, err as Error);
+          try {
+            this.sink.onError?.(path, err as Error);
+          } catch (hookErr) {
+            this.report(hookErr);
+          }
         }
       }
       if (changed.length || removed.length) {
         try {
           await this.sink.onFlushed?.(changed, removed);
         } catch (err) {
-          try {
-            this.sink.onFlushError?.(err as Error);
-          } catch {
-            /* a reporting failure must not break the chain either */
+          if (!this.sink.onFlushError) {
+            this.report(err);
+          } else {
+            try {
+              this.sink.onFlushError(err as Error);
+            } catch (hookErr) {
+              this.report(hookErr);
+            }
           }
         }
       }
-    }).catch(() => {
-      /* the chain must never reject — later flushes depend on it */
+    }).catch((err: unknown) => {
+      // The chain must never reject (later flushes depend on it), but nothing is silently dropped.
+      this.report(err);
     });
+  }
+
+  /** Routes a flush-level failure to options.onError (or the console default). */
+  private report(err: unknown): void {
+    const e = err instanceof Error ? err : new Error(String(err));
+    try {
+      if (this.options.onError) {
+        this.options.onError(e);
+        return;
+      }
+    } catch {
+      /* fall through to the default */
+    }
+    console.error('[pairs] watch flush failed:', e);
   }
 }
