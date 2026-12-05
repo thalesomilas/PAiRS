@@ -1366,6 +1366,10 @@ export class SqliteCodeStore implements CodeStore {
     });
   }
 
+  async removeNamedFile(path: string): Promise<void> {
+    this.run(`DELETE FROM NamedFile WHERE path = ?`, path);
+  }
+
   async listNamedFiles(): Promise<NamedFileRecord[]> {
     return this.all(`SELECT * FROM NamedFile ORDER BY path`).map(toNamedFileRecord);
   }

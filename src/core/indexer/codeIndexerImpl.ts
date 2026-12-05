@@ -134,6 +134,8 @@ export class IndexerImpl implements Indexer {
   async removeFile(path: string): Promise<void> {
     return this.serialize(async () => {
       await this.deps.store.removeFile(path);
+      // Non-source files live only in NamedFile, so removeFile above is a no-op for them.
+      await this.deps.store.removeNamedFile(path);
       this.fileCache?.delete(path);
     });
   }
