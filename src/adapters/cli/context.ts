@@ -474,6 +474,8 @@ export async function runWatchCommand(ctx: CliContext): Promise<void> {
         armIdle();
       },
       onError: (p, err) => ctx.log(`  ! ${p}: ${err.message}`),
+    }, 150, {
+      onError: (err) => ctx.log(`  ! watch flush failed: ${err.message}`),
     });
     stopWatching = nodeWatchWorkspace(ctx.root, {
       changed: (p) => {
@@ -488,9 +490,9 @@ export async function runWatchCommand(ctx: CliContext): Promise<void> {
     armIdle();
     // Keep the process alive until a signal.
     await new Promise<void>((resolve) => {
-      const done = (): void => {
+      const done = async (): Promise<void> => {
         stopWatching?.();
-        queue.dispose();
+        await queue.dispose();
         resolve();
       };
       process.once('SIGINT', done);

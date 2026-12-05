@@ -7,7 +7,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WatchQueue } from './watchQueue';
 import { IndexerImpl } from './codeIndexerImpl';
 import { ExtractorImpl } from './extractorImpl';
@@ -106,6 +106,217 @@ describe('WatchQueue flush errors', () => {
     expect(flushErrs).toEqual(['SQLITE_BUSY']);
     expect(indexed).toEqual(['a.rs', 'b.rs']);
     q.dispose();
+  });
+});
+
+describe('WatchQueue error reporting (fake timers)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('routes a throwing onFlushStart to options.onError and still indexes', async () => {
+    const reported: string[] = [];
+    const indexed: string[] = [];
+    const q = new WatchQueue(
+      {
+        onFlushStart: () => {
+          throw new Error('observer down');
+        },
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+      },
+      10,
+      { onError: (e) => void reported.push(e.message) }
+    );
+    q.changed('a.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    await q.dispose();
+    expect(indexed).toEqual(['a.rs']);
+    expect(reported).toEqual(['observer down']);
+  });
+
+  it('routes an onFlushed error to options.onError when the sink has no onFlushError', async () => {
+    const reported: string[] = [];
+    const indexed: string[] = [];
+    let first = true;
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+        onFlushed: () => {
+          if (first) {
+            first = false;
+            throw new Error('checkpoint busy');
+          }
+        },
+      },
+      10,
+      { onError: (e) => void reported.push(e.message) }
+    );
+    q.changed('a.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    q.changed('b.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    await q.dispose();
+    expect(reported).toEqual(['checkpoint busy']);
+    expect(indexed).toEqual(['a.rs', 'b.rs']);
+  });
+
+  it('a throwing sink.onError is reported and the batch continues', async () => {
+    const reported: string[] = [];
+    const indexed: string[] = [];
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => {
+          if (p === 'bad.rs') throw new Error('boom');
+          indexed.push(p);
+        },
+        removeFile: async () => undefined,
+        onError: () => {
+          throw new Error('hook broke');
+        },
+      },
+      10,
+      { onError: (e) => void reported.push(e.message) }
+    );
+    q.changed('bad.rs');
+    q.changed('good.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    await q.dispose();
+    expect(reported).toEqual(['hook broke']);
+    expect(indexed).toEqual(['good.rs']);
+  });
+
+  it('without options.onError, reports with the "[pairs] watch flush failed:" console prefix', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const q = new WatchQueue(
+      {
+        onFlushStart: () => {
+          throw new Error('observer down');
+        },
+        indexFile: async () => undefined,
+        removeFile: async () => undefined,
+      },
+      10
+    );
+    q.changed('a.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    await q.dispose();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![0]).toBe('[pairs] watch flush failed:');
+    expect((spy.mock.calls[0]![1] as Error).message).toBe('observer down');
+  });
+
+  it('a throwing options.onError falls back to the console default', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const q = new WatchQueue(
+      {
+        onFlushStart: () => {
+          throw new Error('observer down');
+        },
+        indexFile: async () => undefined,
+        removeFile: async () => undefined,
+      },
+      10,
+      {
+        onError: () => {
+          throw new Error('reporter down');
+        },
+      }
+    );
+    q.changed('a.rs');
+    await vi.advanceTimersByTimeAsync(10);
+    await q.dispose();
+    expect(spy).toHaveBeenCalledWith('[pairs] watch flush failed:', expect.objectContaining({ message: 'observer down' }));
+  });
+});
+
+describe('WatchQueue.dispose (fake timers)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('returns a promise that flushes pending work before resolving', async () => {
+    const indexed: string[] = [];
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+      },
+      1000
+    );
+    q.changed('a.rs');
+    const done = q.dispose();
+    expect(done).toBeInstanceOf(Promise);
+    await done;
+    expect(indexed).toEqual(['a.rs']);
+  });
+
+  it('cancels the debounce timer: nothing runs after dispose even once time advances', async () => {
+    const indexed: string[] = [];
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+      },
+      50
+    );
+    q.changed('a.rs');
+    await q.dispose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(indexed).toEqual(['a.rs']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits for an in-flight flush to settle before resolving', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const finished: string[] = [];
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => {
+          await gate;
+          finished.push(p);
+        },
+        removeFile: async () => undefined,
+      },
+      10
+    );
+    q.changed('a.rs');
+    await vi.advanceTimersByTimeAsync(10); // flush is now in flight, blocked on gate
+    let resolved = false;
+    const done = q.dispose().then(() => {
+      resolved = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+    release();
+    await done;
+    expect(resolved).toBe(true);
+    expect(finished).toEqual(['a.rs']);
+  });
+
+  it('ignores events enqueued after dispose', async () => {
+    const indexed: string[] = [];
+    const q = new WatchQueue(
+      {
+        indexFile: async (p) => void indexed.push(p),
+        removeFile: async () => undefined,
+      },
+      10
+    );
+    await q.dispose();
+    q.changed('late.rs');
+    await vi.advanceTimersByTimeAsync(100);
+    await q.dispose();
+    expect(indexed).toEqual([]);
   });
 });
 

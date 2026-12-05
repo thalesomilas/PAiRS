@@ -91,6 +91,8 @@ async function main(): Promise<void> {
       for (const p of [...changed, ...removed]) process.stderr.write(`[pairs mcp]  ~ ${p}\n`);
     },
     onError: (p, err) => process.stderr.write(`[pairs mcp]  ! ${p}: ${err.message}\n`),
+  }, 150, {
+    onError: (err) => process.stderr.write(`[pairs mcp] watch flush failed: ${err.message}\n`),
   });
   const stopWatching = nodeWatchWorkspace(root, queue);
 
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     stopWatching();
-    queue.dispose();
+    await queue.dispose();
     await store.checkpoint();
     store.dispose();
     parsers.dispose();
