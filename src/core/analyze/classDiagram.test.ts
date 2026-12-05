@@ -65,7 +65,7 @@ describe('classDiagram', () => {
 
   it('reads the declared type of a field whose name contains $', async () => {
     const out = await draw({ path: 'j' });
-    expect(out).toMatch(/String\s+\$?cache|\$cache\s*:\s*String|String \$cache/);
+    expect(out).toContain('-String $cache');
     expect(out).not.toContain('private');
   });
 
