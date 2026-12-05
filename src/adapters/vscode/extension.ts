@@ -44,8 +44,11 @@ import { ensurePairsDir, markRefreshed, startHeartbeat } from '../../platform/pa
 import { gitWorktreeInfo } from '../../platform/workspaceRoot';
 import { codeToolSchemas } from '../../core/tools/tools';
 import type { CodeToolInput, CodeToolName } from '../../core/tools/tools';
+import { registerCallerLens } from './callerLens';
 import { ensureCliLinked } from './cliLink';
+import { EXPORT_COMMAND, registerDiagramExport } from './diagramExport';
 import { registerInsightHover } from './hover';
+import { LIVE_COMMANDS, registerLiveView } from './liveView';
 import { registerRelationsView } from './relationsView';
 import { writeSkillFiles, type SkillLocation } from './skills';
 
@@ -396,6 +399,8 @@ export async function showMenu(): Promise<void> {
     { label: '$(search) Find symbol', description: 'Search symbols by name', run: () => vscode.commands.executeCommand('pairs.findSymbol') },
     { label: '$(type-hierarchy) Show module map', description: 'Subsystems, layers and cycles', run: () => vscode.commands.executeCommand('pairs.moduleMap') },
     { label: '$(references) Show Relations window', description: 'Callers and callees of the symbol at the cursor', run: () => vscode.commands.executeCommand('pairs.showRelations') },
+    { label: '$(pulse) Open Live Changes', description: 'Watch the structure of the code change as it is saved', run: () => vscode.commands.executeCommand('pairs.openLiveView') },
+    { label: '$(export) Export diagram', description: 'Class diagram, call graph or module map as Mermaid', run: () => vscode.commands.executeCommand('pairs.exportDiagram') },
     { label: '$(output) Show log', description: 'Open the PAiRS output channel', run: () => log?.show(true) },
   ];
   const pick = await vscode.window.showQuickPick(items, { placeHolder: 'PAiRS: choose an action' });
@@ -444,7 +449,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (workspaces.length === 0) {
     // Commands are declared in package.json: register them so they explain
     // themselves instead of failing with "command not found".
-    for (const id of ['pairs.reindex', 'pairs.rebuildIndex', 'pairs.findSymbol', 'pairs.moduleMap', 'pairs.showRelations', 'pairs.showMenu']) {
+    for (const id of ['pairs.reindex', 'pairs.rebuildIndex', 'pairs.findSymbol', 'pairs.moduleMap', 'pairs.showRelations', 'pairs.showMenu', 'pairs.clearActivity', EXPORT_COMMAND, ...LIVE_COMMANDS]) {
       context.subscriptions.push(
         vscode.commands.registerCommand(id, () => {
           void vscode.window.showWarningMessage('PAiRS: no workspace folder could be indexed. See the PAiRS log for details.');
@@ -535,10 +540,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // default). While it is visible the hover section steps aside.
   const relations = registerRelationsView(context, workspaces);
   const invalidateHover = registerInsightHover(context, workspaces, relations.visible);
+  const refreshLens = registerCallerLens(context, workspaces);
   invalidateInsight = () => {
     invalidateHover();
     relations.invalidate();
+    refreshLens();
   };
+  registerDiagramExport(context, workspaces);
+
+  // "Live Changes": what saves do to the structure of the code, as they happen.
+  const liveChannel = registerLiveView(context, workspaces, (m) => log?.warn(m));
 
   // One watcher + queue per folder — each routes into its own folder's
   // indexer, never a queue shared across folders.
@@ -558,7 +569,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // "database is locked" while a CLI indexes is transient: retry a failed
     // path up to twice, ~2 s apart. No popups — just the log.
     const retries = new Map<string, number>();
+    const live = liveChannel(ws);
+    context.subscriptions.push({ dispose: () => live.dispose() });
     const queue: WatchQueue = new WatchQueue({
+      onFlushStart: (changed, removed) => whileBusy(ws, () => live.begin([...changed, ...removed])),
       indexFile: (p) => whileBusy(ws, () => ws.indexer.indexFile(p)),
       removeFile: (p) => whileBusy(ws, () => ws.indexer.removeFile(p)),
       onError: (p, err) => {
@@ -579,6 +593,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // skip the hover/status refresh below.
         await ws.store.checkpoint().catch((err: unknown) => log?.warn(`[${ws.name}] checkpoint skipped: ${(err as Error).message}`));
         invalidateInsight();
+        live.flushed();
         await recomputeStats(ws);
         await refreshStatus(allWorkspaces);
         clearIdle();
@@ -598,15 +613,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return !r.startsWith('..') && !path.isAbsolute(r) && !ws.filter.isExcluded(r) ? r : null;
     };
     srcWatcher.onDidChange((u) => { const r = rel(u); if (r) { clearIdle(); queue.changed(r); } });
-    srcWatcher.onDidCreate((u) => { const r = rel(u); if (r) { clearIdle(); queue.changed(r); } });
-    srcWatcher.onDidDelete((u) => { const r = rel(u); if (r) { clearIdle(); queue.deleted(r); } });
+    // A folder rename/move/delete raises one event for the folder only, so the
+    // source files under it have to be looked up.
+    const dirRel = (uri: vscode.Uri): string | null => {
+      const r = path.relative(ws.root, uri.fsPath).split(path.sep).join('/');
+      return r !== '' && !r.startsWith('..') && !path.isAbsolute(r) && !ws.filter.isExcluded(r) ? r : null;
+    };
+    const onFolderEvent = async (dir: string, created: boolean): Promise<void> => {
+      if (created) {
+        if (!fsSync.statSync(path.join(ws.root, dir)).isDirectory()) return;
+        for (const p of await nodeListWorkspaceFiles(ws.root)()) if (p.startsWith(`${dir}/`)) queue.changed(p);
+      } else {
+        for (const f of await ws.store.listFiles()) if (f.path.startsWith(`${dir}/`)) queue.deleted(f.path);
+      }
+    };
+    const folderEvent = (uri: vscode.Uri, created: boolean): void => {
+      const dir = dirRel(uri);
+      if (!dir) return;
+      clearIdle();
+      void onFolderEvent(dir, created).catch((err: unknown) => log?.warn(`[${ws.name}] folder event for ${dir} failed: ${(err as Error).message}`));
+    };
+    srcWatcher.onDidCreate((u) => { const r = rel(u); if (r) { clearIdle(); queue.changed(r); } else folderEvent(u, true); });
+    srcWatcher.onDidDelete((u) => { const r = rel(u); if (r) { clearIdle(); queue.deleted(r); } else folderEvent(u, false); });
     context.subscriptions.push(srcWatcher);
 
     // Index on activation so the graph is fresh the moment Copilot or a CLI
     // call needs it; do it in the background so activation isn't blocked.
     // wait:false — if a CLI is already indexing this root, skip and just
     // refresh the status from its result.
-    void reindex(ws, false).catch((err: unknown) => {
+    void reindex(ws, false).then(() => {
+      invalidateInsight();
+      live.seed();
+    }).catch((err: unknown) => {
       log?.error(`[${ws.name}] indexing failed: ${(err as Error).stack ?? (err as Error).message}`);
       void vscode.window.showWarningMessage(`PAiRS: indexing ${ws.name} failed — ${(err as Error).message}`);
     });

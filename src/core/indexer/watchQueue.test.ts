@@ -254,3 +254,22 @@ describe('V8: incremental graph ≡ cold full index', () => {
     expect(incremental).toBe(coldPrint);
   }, 120_000);
 });
+
+describe('onFlushStart', () => {
+  it('sees the batch before any file is touched, and its failure does not stop indexing', async () => {
+    const seen: string[] = [];
+    const queue = new WatchQueue({
+      onFlushStart: (changed, removed) => {
+        seen.push(`start ${changed.join()} / ${removed.join()}`);
+        throw new Error('observer');
+      },
+      indexFile: async (p) => seen.push(`index ${p}`),
+      removeFile: async (p) => seen.push(`remove ${p}`),
+    });
+    queue.changed('a.ts');
+    queue.deleted('b.ts');
+    await queue.settle();
+    queue.dispose();
+    expect(seen).toEqual(['start a.ts / b.ts', 'index a.ts', 'remove b.ts']);
+  });
+});

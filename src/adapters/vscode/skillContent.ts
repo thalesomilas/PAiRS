@@ -34,6 +34,7 @@ description: Code-graph queries (definitions, callers, impact, outlines) via the
 | Before editing or deleting X | \`pairs impact X [--depth N] [--kinds CALLS]\` |
 | Reviewing a change | \`pairs diff_impact [--rev main...HEAD] [--staged]\` |
 | Base types / subclasses | \`pairs hierarchy T\` |
+| Class diagram (Mermaid) | \`pairs class_diagram [Type] [--path dir]\` |
 | Importers of a file | \`pairs file_deps path [importers\\|imports]\` |
 | Broad context, one call | \`pairs context_pack X\` or \`--path file\` |
 | Architecture | \`pairs module_map [src/a -> src/b]\`, \`pairs analyze dead_code\\|fan_out\\|cycles\\|test_gap\` |

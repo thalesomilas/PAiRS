@@ -1,0 +1,523 @@
+/**
+ * The Live Changes stage: a self-contained webview page that plays
+ * {@link PlayScene}s as animated beats. It only renders; all wording and
+ * layout come from the host. Text is set through the DOM, never as HTML.
+ */
+
+import { KIND_JS, THEME_CSS } from '../analyze/webviewTheme';
+import { BOX, MAX_BOXES } from './stage';
+
+const PAD = 14; // room around a box for its glow
+
+const STYLE = THEME_CSS + `
+footer.bar { border-bottom: 0; border-top: 1px solid var(--line); }
+#mode { font-weight: 700; padding-left: 4px; }
+#files { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#waiting { color: var(--brand); }
+button.tb:focus-visible, .box:focus-visible .node { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); outline-offset: 1px; }
+.box:focus-visible { outline: none; }
+button.tb#rec.on { background: #c0392b; }
+select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-background, transparent); border: 1px solid var(--line); border-radius: 5px; height: 22px; }
+#summary { flex: none; max-height: 38%; overflow: auto; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
+#summary[hidden], select[hidden], button.tb[hidden] { display: none; }
+#summary h3 { margin: 2px 0 4px; font-size: 12px; color: #b45309; }
+#summary h3.calm { color: #15803d; }
+#summary summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+#summary .item { display: flex; gap: 7px; align-items: baseline; width: 100%; text-align: left; font: inherit; color: var(--fg); background: none; border: 0; border-left: 3px solid transparent; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+#summary .item:hover { background: color-mix(in srgb, var(--brand) 12%, transparent); }
+#summary .item.on { border-left-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, transparent); }
+#summary .item b { font-weight: 600; }
+#summary .item span { color: var(--muted); }
+#summary .item .src { flex: none; color: #fff; background: var(--s); border-radius: 8px; padding: 0 6px; font-size: 10px; font-weight: 700; }
+#summary .where { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0 5px; }
+#summary .mod { font: inherit; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 11px; padding: 0 9px; cursor: pointer; }
+#summary .mod:hover { border-color: var(--brand); }
+#summary .mod span { color: var(--muted); }
+#summary .mod em { color: #b45309; font-style: normal; font-weight: 700; }
+#scope { max-width: 220px; }
+#summary .note { color: var(--muted); font-style: italic; padding-top: 3px; }
+main { flex: 1; position: relative; min-height: 0; }
+svg { width: 100%; height: 100%; display: block; }
+#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
+#caption { flex: none; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
+#title { display: inline-block; padding: 1px 10px; border-radius: 11px; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px;
+  color: #fff; background: var(--c); box-shadow: 0 1px 6px color-mix(in srgb, var(--c) 40%, transparent); }
+#title:empty { display: none; }
+#text { font-size: 16px; line-height: 1.4; margin-top: 6px; animation: rise .35s ease-out; }
+#quote { margin-top: 6px; color: var(--muted); font-style: italic; }
+#scrub { flex: 1; min-width: 80px; accent-color: var(--brand); }
+#count { color: var(--muted); }
+.added { --c: #15803d; }
+.changed, .renamed, .warn { --c: #b45309; }
+.removed { --c: #dc2626; }
+.context, .info { --c: #7c3aed; }
+
+.box { cursor: pointer; transition: transform .6s cubic-bezier(.2,.7,.2,1), opacity .4s; }
+.box .node { width: ${BOX.w}px; height: ${BOX.h}px; margin: ${PAD}px; }
+.box:hover .node { background: color-mix(in srgb, var(--k) 27%, var(--bg)); box-shadow: 0 5px 12px color-mix(in srgb, var(--k) 35%, transparent); }
+.badge { flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: .4px; color: #fff; background: var(--c); border-radius: 8px; padding: 1px 6px; }
+.badge:empty { display: none; }
+.box.context { opacity: .6; }
+.box.context .node { border-style: dashed; border-left-style: solid; }
+.box.removed .node { border: 1px dashed var(--c); border-left: 4px solid var(--c); }
+.box.removed .nm { text-decoration: line-through; }
+.box.context.focus { opacity: 1; }
+.box.dim { opacity: .25; }
+.box.focus .node { border: 2px solid var(--brand); border-left: 4px solid var(--k); border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 24%, var(--bg)), color-mix(in srgb, var(--k) 22%, var(--bg)));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 16%, transparent), 0 4px 12px color-mix(in srgb, var(--brand) 30%, transparent); }
+.box.enter .inner { animation: grow .55s cubic-bezier(.2,1.4,.4,1); }
+.box.focus.changed .inner, .box.focus.renamed .inner { animation: pulse 1.2s ease-in-out 2; }
+.inner { transform-origin: ${BOX.w / 2}px ${BOX.h / 2}px; }
+
+.edge { transition: opacity .4s; }
+.edge path { fill: none; stroke: var(--r); stroke-width: 1.8; }
+.edge path.head { fill: var(--r); stroke: none; }
+.edge path.head.hollow { fill: var(--bg); stroke: var(--r); }
+.edge text { fill: var(--r); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.edge.context { opacity: .6; }
+.edge.removed { --r: var(--r-writes); }
+.edge.uncertain path.line, .edge.removed path.line { stroke-dasharray: 6 5; }
+.edge.dim { opacity: .15; }
+.edge.draw { animation: rise .6s ease-out; }
+.edge.draw.added:not(.uncertain) path.line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .8s ease-out forwards; }
+#stage.hl .edge { opacity: .14; }
+#stage.hl .edge.on { opacity: 1; }
+#stage.hl .edge.on path.line { stroke-width: 2.6; stroke-dasharray: 7 4; stroke-dashoffset: 0; animation: flow .7s linear infinite; }
+
+body.vscode-high-contrast .box .node { background: var(--bg); border-color: var(--vscode-contrastBorder, #fff); }
+
+@keyframes grow { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes pulse { 50% { transform: scale(1.07); } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes flow { to { stroke-dashoffset: -11; } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .edge.draw.added:not(.uncertain) path.line { stroke-dashoffset: 0; } }
+`;
+
+const SCRIPT = `
+(function () {
+  var vscode = acquireVsCodeApi();
+  var NS = 'http://www.w3.org/2000/svg';
+  var PAD = ${PAD};
+  var W = ${BOX.w}, H = ${BOX.h}, ROW = ${BOX.h + BOX.gapY};
+  var scenes = [], si = 0, bi = 0, playing = true, speed = 1, hover = false, timer = null, replay = false;
+  var boxes = {}, seen = {}, drawn = null, view = null, frame = 0;
+  var net = false, review = null, note = '', opened = {};
+  var SOURCE_COLORS = ['#7c3aed', '#0369a1', '#15803d', '#be185d', '#b45309', '#0f766e'];
+  var LOOKED = { reviewed: 'since you last looked', session: 'since the session started' };
+  var $ = function (id) { return document.getElementById(id); };
+  var svg = $('stage'), edgeLayer = $('edges'), boxLayer = $('boxes');
+  var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function el(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  var KIND = ${KIND_JS};
+  var BADGE = { added: 'NEW', changed: 'CHANGED', renamed: 'RENAMED', removed: 'REMOVED', context: '' };
+  var REL = { CALLS: 'calls', EXTENDS: 'extends', IMPLEMENTS: 'implements', READS: 'reads', WRITES: 'writes', IMPORTS: 'imports' };
+  function relOf(kind) { return REL[kind] || (/TYPE|RETURN/.test(kind) ? 'type' : 'uses'); }
+  function div(cls, text, parent) {
+    var e = document.createElement('div');
+    e.className = cls; e.textContent = text; parent.appendChild(e);
+    return e;
+  }
+  function highlight(key) {
+    svg.classList.toggle('hl', !!key);
+    Array.prototype.forEach.call(edgeLayer.children, function (e) { e.classList.toggle('on', !!key && (e.getAttribute('data-from') === key || e.getAttribute('data-to') === key)); });
+  }
+
+  function clearStage() {
+    edgeLayer.textContent = ''; boxLayer.textContent = '';
+    boxes = {}; seen = {}; view = null; drawn = null;
+    legend([]); svg.classList.remove('hl');
+  }
+
+  function makeBox(n) {
+    var g = el('g', { 'class': 'box enter ' + n.state, tabindex: '0', role: 'button' });
+    var inner = el('g', { 'class': 'inner' }, g);
+    var k = KIND[n.kind] || KIND.module;
+    var host = el('foreignObject', { x: -PAD, y: -PAD, width: W + 2 * PAD, height: H + 2 * PAD }, inner);
+    var node = div('node', '', host);
+    node.style.setProperty('--k', k[1]);
+    div('kc', k[0], node);
+    var txt = div('txt', '', node);
+    // A long qualified name would be cut off before the part that tells it apart.
+    var dot = n.kind === 'module' ? -1 : n.name.lastIndexOf('.');
+    div('nm', dot > 0 && n.name.length > 20 ? n.name.slice(dot) : n.name, txt);
+    div('loc', n.kind + ' · ' + n.file.slice(n.file.lastIndexOf('/') + 1), txt);
+    div('badge', BADGE[n.state], node);
+    el('title', {}, g).textContent = n.name + ' — ' + n.file + ' (click to open)';
+    g.addEventListener('mouseenter', function () { highlight(n.key); });
+    g.addEventListener('mouseleave', function () { highlight(null); });
+    var open = function () { vscode.postMessage({ type: 'open', scene: scenes[si].id, key: n.key }); };
+    g.addEventListener('click', open);
+    g.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+    boxLayer.appendChild(g);
+    return g;
+  }
+
+  function route(a, b) {
+    if (Math.abs(a.x - b.x) < 1) {
+      if (Math.abs(a.y - b.y) <= ROW + 1) {
+        var down = b.y > a.y;
+        return { d: 'M' + (a.x + W / 2) + ' ' + (a.y + (down ? H : 0)) + ' L' + (b.x + W / 2) + ' ' + (b.y + (down ? 0 : H)), mx: a.x + W / 2, my: (a.y + b.y + H) / 2, ex: b.x + W / 2, ey: b.y + (down ? 0 : H), ang: down ? 90 : -90 };
+      }
+      return { d: 'M' + a.x + ' ' + (a.y + H / 2) + ' C' + (a.x - 70) + ' ' + (a.y + H / 2) + ' ' + (b.x - 70) + ' ' + (b.y + H / 2) + ' ' + b.x + ' ' + (b.y + H / 2), mx: a.x - 52, my: (a.y + b.y + H) / 2, ex: b.x, ey: b.y + H / 2, ang: 0 };
+    }
+    var right = b.x > a.x, sx = a.x + (right ? W : 0), tx = b.x + (right ? 0 : W), sy = a.y + H / 2, ty = b.y + H / 2, c = (tx - sx) / 2;
+    return { d: 'M' + sx + ' ' + sy + ' C' + (sx + c) + ' ' + sy + ' ' + (tx - c) + ' ' + ty + ' ' + tx + ' ' + ty, mx: (sx + tx) / 2, my: (sy + ty) / 2, ex: tx, ey: ty, ang: right ? 0 : 180 };
+  }
+
+  function makeEdge(l, a, b, fresh) {
+    var g = el('g', { 'class': 'edge ' + l.state + (l.uncertain ? ' uncertain' : '') + (fresh ? ' draw' : ''), 'data-from': l.from, 'data-to': l.to }, edgeLayer);
+    if (l.state !== 'removed') g.style.setProperty('--r', 'var(--r-' + relOf(l.kind) + ')');
+    var r = route(a, b);
+    var line = el('path', { 'class': 'line', d: r.d }, g);
+    // Unit length lets a solid new arrow draw itself; dashed ones keep real lengths.
+    if (l.state === 'added' && !l.uncertain) line.setAttribute('pathLength', '1');
+    var isa = l.kind === 'EXTENDS' || l.kind === 'IMPLEMENTS';
+    el('path', { 'class': 'head' + (isa ? ' hollow' : ''), d: isa ? 'M0 0 L-12 -7 L-12 7 Z' : 'M0 0 L-9 -4.5 L-9 4.5 Z', transform: 'translate(' + r.ex + ' ' + r.ey + ') rotate(' + r.ang + ')' }, g);
+    el('text', { x: r.mx, y: r.my - 5, 'text-anchor': 'middle' }, g).textContent = (l.state === 'removed' ? 'no longer: ' : l.uncertain ? 'probably ' : '') + l.label;
+    return g;
+  }
+
+  function legend(links) {
+    var host = $('legend'), used = {};
+    host.textContent = '';
+    links.forEach(function (l) { used[l.state === 'removed' ? 'removed' : relOf(l.kind)] = 1; });
+    Object.keys(used).forEach(function (r) {
+      var item = document.createElement('span');
+      var swatch = document.createElement('i');
+      if (r === 'removed' || r === 'implements') swatch.className = 'dash';
+      swatch.style.borderColor = 'var(--r-' + (r === 'removed' ? 'writes' : r) + ')';
+      item.appendChild(swatch); item.appendChild(document.createTextNode(r));
+      host.appendChild(item);
+    });
+  }
+
+  function camera(boxesInView) {
+    var xs = boxesInView.map(function (b) { return b.x; }), ys = boxesInView.map(function (b) { return b.y; });
+    var x = Math.min.apply(null, xs) - 90, y = Math.min.apply(null, ys) - 50;
+    var w = Math.max.apply(null, xs) + W + 90 - x, h = Math.max.apply(null, ys) + H + 50 - y;
+    if (w < 700) { x -= (700 - w) / 2; w = 700; }
+    if (h < 360) { y -= (360 - h) / 2; h = 360; }
+    var target = [x, y, w, h], from = view || target, start = null;
+    cancelAnimationFrame(frame);
+    function step(t) {
+      if (start === null) start = t;
+      var p = still ? 1 : Math.min(1, (t - start) / 600), e = 1 - Math.pow(1 - p, 3);
+      view = from.map(function (v, i) { return v + (target[i] - v) * e; });
+      svg.setAttribute('viewBox', view.join(' '));
+      if (p < 1) frame = requestAnimationFrame(step);
+    }
+    frame = requestAnimationFrame(step);
+  }
+
+  function render() {
+    var s = scenes[si];
+    $('empty').style.display = s ? 'none' : 'flex';
+    ['prev', 'play', 'next', 'catch', 'scrub'].forEach(function (id) { $(id).disabled = !s; });
+    $('catch').hidden = net;
+    emptyCard();
+    mark();
+    $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
+    if (!s) { clearStage(); ['title', 'text', 'quote', 'files', 'count'].forEach(function (id) { $(id).textContent = ''; }); return; }
+    var beat = s.beats[bi], whole = bi === 0;
+    if (drawn !== s) { clearStage(); drawn = s; }
+    var byKey = {}; s.nodes.forEach(function (n) { byKey[n.key] = n; });
+    var focus = {}; beat.focus.forEach(function (k) { focus[k] = true; });
+    // The opening sentence shows the whole picture; after it, boxes and arrows
+    // appear when they are first spoken of.
+    var spoken = {}, told = {};
+    for (var i = 1; i <= bi; i++) {
+      s.beats[i].focus.forEach(function (k) { spoken[k] = true; });
+      s.beats[i].links.forEach(function (n) { told[n] = true; });
+    }
+    var at = {};
+    beat.stage.boxes.forEach(function (b) { if (whole || spoken[b.key]) at[b.key] = b; });
+    Object.keys(boxes).forEach(function (k) { if (!at[k]) { boxes[k].remove(); delete boxes[k]; } });
+    Object.keys(at).forEach(function (k) {
+      var g = boxes[k];
+      if (!g) g = boxes[k] = makeBox(byKey[k]);
+      g.style.transform = 'translate(' + at[k].x + 'px,' + at[k].y + 'px)';
+      g.classList.toggle('focus', !whole && !!focus[k]);
+      g.classList.toggle('dim', !whole && !focus[k]);
+    });
+    var now = {}; beat.links.forEach(function (n) { now[n] = true; });
+    var drawnNow = {};
+    edgeLayer.textContent = '';
+    s.links.forEach(function (l, n) {
+      if (!(whole || told[n]) || !at[l.from] || !at[l.to]) return;
+      var g = makeEdge(l, at[l.from], at[l.to], !seen[n]);
+      if (!whole && !now[n]) g.classList.add('dim');
+      drawnNow[n] = true;
+    });
+    seen = drawnNow;
+    legend(s.links.filter(function (l, n) { return drawnNow[n]; }));
+    var shown = beat.stage.boxes.filter(function (b) { return at[b.key]; });
+    var near = whole ? shown : shown.filter(function (b) { return focus[b.key]; });
+    if (!near.length) near = shown.length ? shown : beat.stage.boxes;
+    if (near.length) camera(near);
+    $('caption').className = beat.tone;
+    var text = $('text');
+    text.textContent = beat.text + (beat.stage.hidden ? ' (' + beat.stage.hidden + ' more not drawn; the stage holds ${MAX_BOXES}.)' : '');
+    text.style.animation = 'none'; void text.offsetWidth; text.style.animation = '';
+    $('title').textContent = beat.title;
+    $('quote').textContent = beat.quote ? '“' + beat.quote + '”  — from its comment' : '';
+    $('files').textContent = s.files.join(', ');
+    $('files').title = s.files.join('\\n');
+    count();
+  }
+
+  function count() {
+    var s = scenes[si];
+    if (!s) return;
+    $('scrub').max = scenes.length - 1; $('scrub').value = si;
+    $('count').textContent = (net ? 'item ' : 'change ') + (si + 1) + ' of ' + scenes.length + ' · ' + new Date(s.at).toLocaleTimeString();
+  }
+
+  function emptyCard() {
+    var title = 'Waiting for changes', text = 'Edit and save a source file, and what changed in the structure of the code plays here.';
+    if (net && review) {
+      var any = review.items.length > 0;
+      title = any ? 'Nothing needs attention' : 'Nothing changed ' + (review.scope ? 'in ' + review.scope + ' ' : '') + LOOKED[review.since];
+      text = any ? 'Open a list above to look at the other changes.' : 'Changes that were undone again do not show.';
+    }
+    $('emptyTitle').textContent = title; $('emptyText').textContent = text;
+  }
+
+  function mark() {
+    var id = scenes[si] && scenes[si].id;
+    Array.prototype.forEach.call($('summary').querySelectorAll('.item'), function (e) { e.classList.toggle('on', e.getAttribute('data-id') === id); });
+  }
+
+  function pick(id) {
+    var plays = review.plays;
+    for (var i = 0; i < plays.length; i++) {
+      if (plays[i].id === id) { scenes = plays; si = i; bi = 0; playing = true; drawn = null; show(); return; }
+    }
+    vscode.postMessage({ type: 'show', id: id });
+  }
+
+  function row(item, host) {
+    var b = document.createElement('button');
+    b.className = 'item'; b.setAttribute('data-id', item.id);
+    if (review.sources.length > 1) div('src', review.sources[item.source], b).style.setProperty('--s', SOURCE_COLORS[item.source % SOURCE_COLORS.length]);
+    var name = document.createElement('b'); name.textContent = item.title; b.appendChild(name);
+    var why = document.createElement('span'); why.textContent = item.reason; b.appendChild(why);
+    b.onclick = function () { pick(item.id); };
+    host.appendChild(b);
+  }
+
+  function group(level, label, host) {
+    var of = review.items.filter(function (i) { return i.level === level; });
+    if (!of.length) return;
+    var d = document.createElement('details'), head = document.createElement('summary');
+    head.textContent = label; d.appendChild(head); d.open = !!opened[level];
+    d.ontoggle = function () { opened[level] = d.open; };
+    of.forEach(function (i) { row(i, d); });
+    host.appendChild(d);
+  }
+
+  function setScope(path) { vscode.postMessage({ type: 'scope', value: path }); }
+
+  function chip(label, host, path) {
+    var b = document.createElement('button');
+    b.className = 'mod'; b.textContent = label; b.onclick = function () { setScope(path); };
+    host.appendChild(b);
+    return b;
+  }
+
+  function overview(host) {
+    if (!review.scope && !review.overview.length) return;
+    var bar = div('where', '', host);
+    if (review.scope) chip('✕ ' + review.scope, bar, '').title = 'Show everything again';
+    review.overview.forEach(function (m) {
+      if (m.module === review.scope) return;
+      var b = chip(m.module + ' ', bar, m.module);
+      if (m.attention) { var a = document.createElement('em'); a.textContent = '⚠' + m.attention + ' '; b.appendChild(a); }
+      var n = document.createElement('span'); n.textContent = String(m.attention + m.structure + m.detail); b.appendChild(n);
+    });
+  }
+
+  function scopeChoices() {
+    var select = $('scope');
+    select.textContent = '';
+    var paths = review ? review.scopes.slice() : [];
+    var current = review ? review.scope : '';
+    if (current && paths.indexOf(current) < 0) paths.push(current);
+    [''].concat(paths).forEach(function (p) { var o = document.createElement('option'); o.value = p; o.textContent = p || 'everywhere'; select.appendChild(o); });
+    select.value = current;
+    select.hidden = !net || !review || (!current && paths.length < 2);
+    // Marking is for everything, so it is not offered while only a part is in view.
+    $('reviewed').hidden = replay || $('since').value !== 'reviewed' || (net && !!current);
+  }
+
+  function summaryList() {
+    var host = $('summary');
+    host.textContent = '';
+    var lines = [];
+    if (net && review) {
+      var c = review.counts;
+      overview(host);
+      if (c.attention) {
+        var h = document.createElement('h3'); h.textContent = '⚠ ' + c.attention + (c.attention === 1 ? ' needs attention' : ' need attention'); host.appendChild(h);
+        review.items.forEach(function (i) { if (i.level === 'attention') row(i, host); });
+      } else if (review.items.length) {
+        var calm = document.createElement('h3'); calm.className = 'calm'; calm.textContent = '✓ Nothing needs attention'; host.appendChild(calm);
+      }
+      group('structure', c.structure + (c.structure === 1 ? ' structural change' : ' structural changes'), host);
+      group('detail', c.detail + (c.detail === 1 ? ' detail' : ' details') + (review.tests ? ' (' + review.tests + ' in tests)' : ''), host);
+      if (review.writing.length) lines.push('Still being written: ' + review.writing.join(', '));
+      if (review.unlisted) lines.push(review.unlisted + ' more changes are not listed.');
+      var out = review.outside;
+      if (out.total) lines.push(out.total + ' changes outside ' + review.scope + (out.attention ? ', ' + out.attention + ' needing attention.' : '.'));
+    }
+    if (note && !replay) lines.push(note);
+    lines.forEach(function (l) { div('note', l, host); });
+    host.hidden = !host.firstChild;
+    scopeChoices();
+    mark();
+  }
+
+  function onReview(v) {
+    var before = {}, known = review && net && review.since === v.since && review.scope === v.scope;
+    if (known) review.items.forEach(function (i) { before[i.id + '\\n' + i.reason] = 1; });
+    var current = scenes[si], fresh = -1, i;
+    review = v;
+    var reasons = {}; v.items.forEach(function (it) { reasons[it.id] = it.reason; });
+    for (i = 0; i < v.plays.length && fresh < 0; i++) if (!before[v.plays[i].id + '\\n' + reasons[v.plays[i].id]]) fresh = i;
+    var same = -1;
+    for (i = 0; i < v.plays.length; i++) if (current && v.plays[i].id === current.id) same = i;
+    net = true;
+    if (fresh >= 0) { scenes = v.plays; si = fresh; bi = 0; playing = true; drawn = null; summaryList(); show(); return; }
+    if (same >= 0) {
+      var unchanged = JSON.stringify(current.beats) === JSON.stringify(v.plays[same].beats);
+      scenes = v.plays.slice(); si = same;
+      if (unchanged) { scenes[si] = current; summaryList(); count(); return; }
+      bi = Math.min(bi, scenes[si].beats.length - 1); drawn = null; summaryList(); show(); return;
+    }
+    // Something picked from a list stays on stage as long as it is still a change.
+    if (known && current && reasons[current.id]) { summaryList(); return; }
+    scenes = v.plays; si = 0; bi = 0; drawn = null; summaryList(); show();
+  }
+
+  function atEnd() { return !scenes.length || (si === scenes.length - 1 && bi === scenes[si].beats.length - 1); }
+  function schedule() {
+    clearTimeout(timer);
+    if (!playing || hover || atEnd()) return;
+    var len = scenes[si].beats[bi].text.length, behind = scenes.length - 1 - si;
+    var hurry = replay || net ? 1 : behind > 6 ? 3 : behind > 2 ? 1.8 : 1;
+    timer = setTimeout(function () { move(1); }, Math.min(5500, Math.max(1800, 1100 + len * 40)) / speed / hurry);
+  }
+  function show() { render(); schedule(); }
+  function move(d) {
+    if (!scenes.length) return;
+    bi += d;
+    if (bi >= scenes[si].beats.length) { if (si < scenes.length - 1) { si++; bi = 0; } else bi--; }
+    else if (bi < 0) { if (si > 0) { si--; bi = scenes[si].beats.length - 1; } else bi = 0; }
+    show();
+  }
+  function toggle() {
+    if (atEnd() && (replay || net)) { si = 0; bi = 0; playing = true; }
+    else playing = !playing;
+    show();
+  }
+
+  $('play').onclick = toggle;
+  $('prev').onclick = function () { playing = false; move(-1); };
+  $('next').onclick = function () { move(1); };
+  $('catch').onclick = function () { if (!scenes.length) return; si = scenes.length - 1; bi = 0; playing = true; show(); };
+  $('scrub').oninput = function () { si = Number(this.value); bi = 0; show(); };
+  $('speed').onchange = function () { speed = Number(this.value); schedule(); };
+  $('source').onchange = function () { vscode.postMessage({ type: 'source', id: this.value }); };
+  $('since').onchange = function () { vscode.postMessage({ type: 'since', value: this.value }); };
+  $('scope').onchange = function () { setScope(this.value); };
+  $('reviewed').onclick = function () { vscode.postMessage({ type: 'reviewed' }); };
+  $('rec').onclick = function () { vscode.postMessage({ type: 'record' }); };
+  $('load').onclick = function () { vscode.postMessage({ type: replay ? 'live' : 'replay' }); };
+  $('caption').onmouseenter = function () { hover = true; clearTimeout(timer); };
+  $('caption').onmouseleave = function () { hover = false; schedule(); };
+  document.addEventListener('keydown', function (e) {
+    var tag = e.target.tagName;
+    if (tag === 'SELECT' || tag === 'INPUT') return;
+    if (e.key === ' ' && tag !== 'BUTTON') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowRight') move(1);
+    else if (e.key === 'ArrowLeft') move(-1);
+  });
+  window.addEventListener('message', function (ev) {
+    var m = ev.data;
+    if (m.type === 'reset') {
+      scenes = m.scenes; replay = m.mode === 'replay'; playing = true; net = false; review = null;
+      si = replay ? 0 : Math.max(0, scenes.length - 1); bi = 0; drawn = null;
+      $('mode').textContent = replay ? '⏵ Replay — ' + m.label : '● Live';
+      $('load').textContent = replay ? 'Back to live' : 'Replay recording…';
+      speed = m.speed; $('speed').value = String(m.speed);
+      summaryList(); show();
+    } else if (m.type === 'controls') {
+      var select = $('source');
+      select.textContent = '';
+      m.sources.forEach(function (s) { var o = document.createElement('option'); o.value = s.id; o.textContent = s.label; select.appendChild(o); });
+      select.value = m.source; select.hidden = m.replay || m.sources.length < 2;
+      $('since').value = m.since; $('since').hidden = m.replay;
+      $('reviewed').hidden = m.replay || m.since !== 'reviewed';
+      note = m.note; speed = m.speed; $('speed').value = String(m.speed);
+      summaryList();
+    } else if (m.type === 'review') {
+      replay = false;
+      $('mode').textContent = '● Live';
+      $('load').textContent = 'Replay recording…';
+      onReview(m.view);
+    } else if (m.type === 'show') {
+      scenes = [m.scene]; si = 0; bi = 0; playing = true; drawn = null; show();
+    } else if (m.type === 'add') {
+      var idle = atEnd();
+      scenes.push(m.scene);
+      while (scenes.length > m.max) { scenes.shift(); if (si > 0) si--; else bi = 0; }
+      if (idle && playing) { si = scenes.length - 1; bi = 0; show(); }
+      else show();
+    } else if (m.type === 'status') {
+      $('rec').textContent = m.recording ? '■ Stop recording' : '● Record';
+      $('rec').className = m.recording ? 'tb on' : 'tb';
+      $('waiting').textContent = m.waiting ? m.waiting + ' new live changes waiting' : '';
+    }
+  });
+  show();
+  vscode.postMessage({ type: 'ready' });
+})();
+`;
+
+export function playerHtml(nonce: string, cspSource: string): string {
+  const csp = `default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PAiRS Live Changes</title>
+<style>${STYLE}</style>
+</head>
+<body>
+<header class="bar"><span class="brand">✦ PAiRS</span><span id="mode">● Live</span><span id="files"></span><span id="waiting"></span><span class="grp"><select id="source" aria-label="Source" hidden></select><select id="scope" aria-label="Folder or module" hidden></select><select id="since" aria-label="Compare with"><option value="reviewed">since I last looked</option><option value="session">since the session started</option><option value="saves">every save</option></select><button class="tb" id="reviewed" title="Start again from here">✓ Mark reviewed</button><button class="tb" id="load">Replay recording…</button><button class="tb" id="rec">● Record</button></span><span class="legend" id="legend"></span></header>
+<section id="summary" aria-label="Changes by importance" hidden></section>
+<main>
+  <svg id="stage" viewBox="0 0 700 360" aria-label="Diagram of the change"><g id="edges"></g><g id="boxes"></g></svg>
+  <div id="empty"><div class="card"><div class="spark">✦</div><h2 id="emptyTitle">Waiting for changes</h2><div id="emptyText">Edit and save a source file, and what changed in the structure of the code plays here.</div><div class="tips">Click a box to open it · <kbd>Space</kbd> pauses · <kbd>←</kbd> <kbd>→</kbd> step</div></div></div>
+</main>
+<div id="caption" class="info" aria-live="polite"><div id="title"></div><div id="text"></div><div id="quote"></div></div>
+<footer class="bar">
+  <button class="tb" id="prev" title="Previous (left arrow)">⏮</button><button class="tb on" id="play" title="Play or pause (space)">❚❚ Pause</button><button class="tb" id="next" title="Next (right arrow)">⏭</button>
+  <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Choose a change">
+  <span id="count"></span>
+  <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <button class="tb" id="catch" title="Jump to the newest change">Catch up ⏩</button>
+</footer>
+<script nonce="${nonce}">${SCRIPT}</script>
+</body>
+</html>`;
+}

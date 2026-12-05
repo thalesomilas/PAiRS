@@ -9,6 +9,8 @@
  *
  * Reference sites reuse the same edge kinds `impact` walks (IMPACT_EDGE_KINDS),
  * one hop only: renaming touches direct reference sites, not transitive callers.
+ * Import and re-export statements are found separately (see renameImports.ts).
+ *
  * No undo log is kept here — revert via the workspace's own VCS.
  */
 
@@ -17,6 +19,7 @@ import * as path from 'node:path';
 import type { CodeStore } from '../../store/graph/codeStore';
 import type { AmbiguousSymbol, EdgeConfidence, SymbolRecord } from '../indexer/types';
 import { IMPACT_EDGE_KINDS } from '../analyze/impact';
+import { renameInImports } from './renameImports';
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -95,6 +98,46 @@ export interface RenamePlan {
   rewritten: Map<string, string>;
   /** Same-named symbols in OTHER files — legal, but worth reporting. */
   collisionsElsewhere: SymbolRecord[];
+}
+
+/**
+ * Adds import/re-export edits to `rewritten` and `sites`, following barrel
+ * files that pass the name on. Only a top-level symbol can be imported by name.
+ */
+async function rewriteImports(
+  store: CodeStore,
+  root: string,
+  seed: SymbolRecord,
+  newName: string,
+  rewritten: Map<string, string>,
+  sites: Site[]
+): Promise<RenamePlanError | null> {
+  if (seed.parentId !== null && (await store.get(seed.parentId))?.kind !== 'module') return null;
+  const targets = [seed.file];
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i]!;
+    const importers = (await store.fileEdges(target, 'importers')).map((d) => d.path);
+    for (const file of i === 0 ? [target, ...importers] : importers) {
+      const abs = path.join(root, file);
+      let text = rewritten.get(abs);
+      if (text === undefined) {
+        try {
+          text = fs.readFileSync(abs, 'utf8');
+        } catch {
+          return { message: `Cannot read ${file} (it imports from ${target}).` };
+        }
+      }
+      const r = renameInImports(file, text, target, seed.name, newName);
+      if (r.lines.length > 0) {
+        rewritten.set(abs, r.text);
+        for (const line of r.lines) {
+          if (!sites.some((s) => s.file === file && s.line === line)) sites.push({ file, line, confidence: 'resolved' });
+        }
+      }
+      if (r.forwards && file !== target && !targets.includes(file)) targets.push(file);
+    }
+  }
+  return null;
 }
 
 /** Builds the rewrite in memory; does not touch disk. Returns an error if any site can't be matched safely. */
@@ -186,6 +229,9 @@ export async function planRename(
     }
     rewritten.set(abs, lines.join('\n'));
   }
+
+  const importError = await rewriteImports(store, root, seed, newName, rewritten, sites);
+  if (importError) return importError;
 
   return { seed, sites, rewritten, collisionsElsewhere: collisions.elsewhere };
 }

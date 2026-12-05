@@ -1,8 +1,8 @@
 /**
  * Node-fs workspace enumeration + file reads for the headless CLI/MCP path.
  *
- * Adapted from vendor/reference-indexer/src/index/nodeFsDeps.ts as-is, with
- * `.pairs` swapped for `.pairs` in the skip set (`.pairs/` holds PAiRS's own
+ * Adapted from vendor/reference-indexer/src/index/nodeFsDeps.ts, with
+ * `.pairs` in the skip set (`.pairs/` holds PAiRS's own
  * disposable index — never walk into it).
  */
 
@@ -280,7 +280,9 @@ export function nodeWatchWorkspace(
   const watchers = new Map<string, fs.FSWatcher>(); // relDir ('' = root) → watcher
   const realOfWatched = new Map<string, string>(); // relDir → real path
   const watchedReal = new Set<string>(); // real paths of watched dirs — breaks symlink cycles
+  const filesOf = new Map<string, Set<string>>(); // relDir → source files seen in it
   let disposed = false;
+  let started = false; // files found by the initial scan are not "changes"
   const filter = createWorkspaceFilter(workspaceRoot);
 
   const onFsEvent = (relDir: string, filename: string | null): void => {
@@ -292,11 +294,15 @@ export function nodeWatchWorkspace(
       .stat(abs) // follows symlinks: a linked dir/file is treated as its target
       .then((st) => {
         if (st.isDirectory()) addDir(rel); // new subdir → start watching it
-        else if (langForPath(rel)) cb.changed(rel);
+        else if (langForPath(rel)) {
+          filesOf.get(relDir)?.add(rel);
+          cb.changed(rel);
+        }
       })
       .catch(() => {
         // Gone: could be a file or a whole directory.
         if (watchers.has(rel)) removeDirTree(rel);
+        filesOf.get(relDir)?.delete(rel);
         if (langForPath(rel)) cb.deleted(rel);
       });
   };
@@ -334,10 +340,18 @@ export function nodeWatchWorkspace(
     } catch {
       return;
     }
+    const files = new Set<string>();
+    filesOf.set(relDir, files);
     for (const e of entries) {
       if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
-      if (classifyEntrySync(e, path.join(absDir, e.name)) === 'dir') {
-        addDir(relDir ? `${relDir}/${e.name}` : e.name);
+      const rel = relDir ? `${relDir}/${e.name}` : e.name;
+      const kind = classifyEntrySync(e, path.join(absDir, e.name));
+      if (kind === 'dir') {
+        addDir(rel);
+      } else if (kind === 'file' && langForPath(rel) && !filter.isExcluded(rel)) {
+        files.add(rel);
+        // A directory moved or copied in brings files that raise no event of their own.
+        if (started) cb.changed(rel);
       }
     }
   };
@@ -349,11 +363,14 @@ export function nodeWatchWorkspace(
         watchers.delete(d);
         watchedReal.delete(realOfWatched.get(d) ?? '');
         realOfWatched.delete(d);
+        for (const file of filesOf.get(d) ?? []) cb.deleted(file);
+        filesOf.delete(d);
       }
     }
   };
 
   addDir('');
+  started = true;
   return () => {
     disposed = true;
     for (const w of watchers.values()) w.close();

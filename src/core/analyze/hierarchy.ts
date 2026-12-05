@@ -37,6 +37,9 @@ const CONFIDENCE_RANK: Record<EdgeConfidence, number> = { resolved: 0, fuzzy: 1,
 function weaker(a: EdgeConfidence, b: EdgeConfidence): EdgeConfidence {
   return CONFIDENCE_RANK[a] >= CONFIDENCE_RANK[b] ? a : b;
 }
+function stronger(a: EdgeConfidence, b: EdgeConfidence): EdgeConfidence {
+  return CONFIDENCE_RANK[a] <= CONFIDENCE_RANK[b] ? a : b;
+}
 
 /** BFS over one direction (edgesFrom = ancestors, edgesTo = descendants). */
 async function walk(
@@ -63,11 +66,14 @@ async function walk(
       const nodeId = pick(e);
       if (nodeId === seedId) continue;
       const prior = seen.get(nodeId);
+      // A path is only as strong as its weakest edge; the seed has no entry.
+      const parentId = nodeId === e.fromId ? e.toId : e.fromId;
+      const conf = weaker(seen.get(parentId)?.confidence ?? 'resolved', e.confidence);
       if (!prior) {
-        seen.set(nodeId, { depth: hop, confidence: e.confidence });
+        seen.set(nodeId, { depth: hop, confidence: conf });
         next.push(nodeId);
       } else if (prior.depth === hop) {
-        prior.confidence = weaker(prior.confidence, e.confidence);
+        prior.confidence = stronger(prior.confidence, conf);
       }
     }
     frontier = next;

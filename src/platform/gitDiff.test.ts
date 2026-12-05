@@ -66,6 +66,11 @@ describe('parseUnifiedDiff', () => {
     expect(parseUnifiedDiff(d)).toEqual([{ path: 'src/new.ts', startLine: 1, endLine: 9 }]);
   });
 
+  it('does not read an added "++ " line as a file header', () => {
+    const d = ['diff --git a/a.ts b/a.ts', '--- a/a.ts', '+++ b/a.ts', '@@ -1 +1 @@', '-x', '+++ y;', '@@ -9 +9 @@'].join('\n');
+    expect(parseUnifiedDiff(d).map((h) => `${h.path}:${h.startLine}`)).toEqual(['a.ts:1', 'a.ts:9']);
+  });
+
   it('returns nothing for an empty diff', () => {
     expect(parseUnifiedDiff('')).toEqual([]);
   });

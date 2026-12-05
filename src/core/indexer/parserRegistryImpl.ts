@@ -48,6 +48,8 @@ export class ParserRegistryImpl implements ParserRegistry {
   private readonly getQuerySource: QuerySource;
   private initialized = false;
   private readonly cache = new Map<CodeLang, LoadedLanguage>();
+  /** In-flight loads: concurrent callers share one Parser/Query (wasm memory is never GC'd). */
+  private readonly pending = new Map<CodeLang, Promise<LoadedLanguage>>();
 
   constructor(grammarsDir: string, getQuerySource: QuerySource) {
     this.grammarsDir = grammarsDir;
@@ -65,6 +67,15 @@ export class ParserRegistryImpl implements ParserRegistry {
   async load(lang: CodeLang): Promise<LoadedLanguage> {
     const cached = this.cache.get(lang);
     if (cached) return cached;
+    let load = this.pending.get(lang);
+    if (!load) {
+      load = this.loadUncached(lang).finally(() => this.pending.delete(lang));
+      this.pending.set(lang, load);
+    }
+    return load;
+  }
+
+  private async loadUncached(lang: CodeLang): Promise<LoadedLanguage> {
     if (!this.initialized) await this.init();
 
     const wasmPath = path.join(this.grammarsDir, GRAMMAR_FILE[lang]);

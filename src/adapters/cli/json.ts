@@ -25,6 +25,7 @@ import { impact } from '../../core/analyze/impact';
 import { diffImpact } from '../../core/analyze/diffImpact';
 import type { DiffHunk } from '../../core/analyze/diffImpact';
 import { hierarchy } from '../../core/analyze/hierarchy';
+import { classDiagram, renderClassDiagram } from '../../core/analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../../core/analyze/moduleMap';
 import { planRename, applyPlan } from '../../core/tools/rename';
 import {
@@ -363,6 +364,26 @@ export function jsonFileDeps(store: CodeStore, input: CodeToolInput<'file_deps'>
       direction: dir,
       ...paging,
       deps: page.map((d) => ({ path: d.path, line: d.line, ...(input.transitive ? { depth: d.depth } : {}) })),
+    };
+  });
+}
+
+export function jsonClassDiagram(
+  store: CodeStore,
+  input: CodeToolInput<'class_diagram'>,
+  readSource?: (relPath: string) => string | null
+): Promise<unknown> {
+  return guarded(store, async () => {
+    const res = await classDiagram(store, input, readSource);
+    if ('error' in res) {
+      return res.error === 'not_found'
+        ? { error: res.error, name: res.name }
+        : { error: res.error, name: res.name, candidates: res.candidates.map((c) => ({ qualified: c.qualified, file: c.file, line: c.startLine })) };
+    }
+    return {
+      mermaid: renderClassDiagram(res),
+      types: res.types.map((t) => ({ id: t.id, kind: t.symbol.kind, file: t.symbol.file, line: t.symbol.startLine })),
+      ...(res.omitted > 0 ? { omitted: res.omitted } : {}),
     };
   });
 }

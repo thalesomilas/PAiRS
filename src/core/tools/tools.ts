@@ -104,6 +104,20 @@ export const codeToolSchemas = {
     }),
   },
 
+  class_diagram: {
+    description:
+      'Mermaid classDiagram of types: members, inheritance, realization, composition/aggregation/association from field types. ' +
+      'Give `name` (a type and its neighbours) and/or `path`.',
+    input: z.object({
+      name: z.string().min(1).optional().describe('Centre on this type (bare or qualified name).'),
+      path: z.string().optional().describe('Only types in this directory or file.'),
+      depth: z.number().int().min(1).max(6).default(1).describe('Hops from `name`.'),
+      includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
+      limit: z.number().int().min(1).max(200).default(30).describe('Max types.'),
+      workspaceFolder,
+    }),
+  },
+
   who_calls: {
     description:
       'Direct callers (or callees) of a function/method, one hop; cheaper than impact. ' +

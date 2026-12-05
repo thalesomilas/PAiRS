@@ -49,6 +49,7 @@ import { importCandidatePaths, isExternalSpecifier } from './importPath';
 import { bareName, baseOf, maxTypoDistance, rankClosestPaths, rankNameSuggestions } from './nameSuggest';
 import { nodeSqlDriver } from './sqliteDriver';
 import type { SqlConnectionLike, SqlDriver, SqlStatement } from './sqliteDriver';
+import { isBuiltinMember } from './builtinMembers';
 import { ALL_TABLES, REFERENCE_EDGE_KINDS, SCHEMA_DDL, SCHEMA_INDEXES, SCHEMA_VERSION } from './sqlSchema';
 
 interface IndexEntry {
@@ -135,6 +136,11 @@ const ID_CHUNK = 500;
 /** PendingRef rows decided and written per transaction in resolvePending's full pass. */
 const PENDING_CHUNK = 5000;
 const PENDING_COLS = `id, fileId, fromSymbolId, name, qualifiedName, kind, line, methodCall, selfReceiver, receiverType, inTest`;
+
+/** `LIKE ? ESCAPE '\\'` pattern for a literal path prefix: `_` and `%` in a path are not wildcards. */
+function likePrefix(prefix: string): string {
+  return `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
 
 /** `IN (?,?,?)` placeholder list for a variable-length id set. */
 function placeholders(n: number): string {
@@ -717,6 +723,11 @@ export class SqliteCodeStore implements CodeStore {
     return null;
   }
 
+  private isFunctionLocal(id: number): boolean {
+    const row = this.one(`SELECT p.kind AS kind FROM Symbol s JOIN Symbol p ON p.id = s.parentId WHERE s.id = ?`, id);
+    return row !== undefined && (row.kind === 'function' || row.kind === 'fn' || row.kind === 'method');
+  }
+
   /**
    * Can a method-style call (`x.name()`) written in `fromPath` really land on
    * symbol `id`? Yes for a member of a type (class/struct/impl/trait/…). For
@@ -729,6 +740,8 @@ export class SqliteCodeStore implements CodeStore {
     const row = this.one(`SELECT s.kind AS kind, p.kind AS parentKind FROM Symbol s LEFT JOIN Symbol p ON p.id = s.parentId WHERE s.id = ?`, id);
     if (row === undefined) return false;
     if (row.kind === 'method' || row.kind === 'field') return true;
+    // A function declared inside a function is a local: no receiver is known to reach it.
+    if (this.isFunctionLocal(id)) return false;
     if (row.parentKind != null && row.parentKind !== 'module') return true;
     const targetPath = idx.pathById.get(id);
     const callerModule = idx.moduleIdByPath.get(fromPath);
@@ -794,7 +807,7 @@ export class SqliteCodeStore implements CodeStore {
      *     crates otherwise resolve "confirmed" onto the wrong crate: on ripgrep
      *     this leaked 200+ false confirmed layering violations.
      */
-    const gate = (out: { ids: number[]; confidence: 'resolved' | 'fuzzy' }): { ids: number[]; confidence: 'resolved' | 'fuzzy' } => {
+    const gate = (out: { ids: number[]; confidence: 'resolved' | 'fuzzy' }): { ids: number[]; confidence: 'resolved' | 'fuzzy' } | 'unresolved' => {
       if (out.confidence === 'fuzzy') return out;
       if (methodCall) {
         const uniqueWorkspaceWide = fullPass && out.ids.length === 1 && (idx.byName.get(name)?.length ?? 0) === 1;
@@ -804,7 +817,11 @@ export class SqliteCodeStore implements CodeStore {
         // target; a free function is reachable as `x.f()` only through a
         // namespace/module object, so it must come from a file the caller
         // imports.
-        if (fromPath !== null && !this.methodTargetPlausible(out.ids[0]!, fromPath, idx)) return { ids: out.ids, confidence: 'fuzzy' };
+        const builtin = fromPath !== null && isBuiltinMember(name, fromPath);
+        // `seen.add()` is no guess at all about a function local to some other function.
+        if (builtin && this.isFunctionLocal(out.ids[0]!)) return 'unresolved';
+        // …and must not be confirmed onto the one workspace method of that name.
+        if (builtin || (fromPath !== null && !this.methodTargetPlausible(out.ids[0]!, fromPath, idx))) return { ids: out.ids, confidence: 'fuzzy' };
       }
       if (fromPath) {
         const crateOf = (p: string): string => {
@@ -1364,7 +1381,7 @@ export class SqliteCodeStore implements CodeStore {
     }
     if (opts?.pathPrefix) {
       conds.push(`s.file LIKE ? ESCAPE '\\'`);
-      params.push(`${opts.pathPrefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+      params.push(likePrefix(opts.pathPrefix));
     }
     const limit = opts?.limit ?? 50;
     let matcher: (text: string) => boolean;
@@ -1507,12 +1524,12 @@ export class SqliteCodeStore implements CodeStore {
     const conds: string[] = [`s.kind <> 'module'`, `NOT EXISTS (SELECT 1 FROM Edge e WHERE e.dst = s.id AND e.kind IN (${placeholders(REFERENCE_EDGE_KINDS.length)}))`];
     const args: unknown[] = [...REFERENCE_EDGE_KINDS];
     if (filter.pathPrefix) {
-      conds.push(`s.file LIKE ?`);
-      args.push(`${filter.pathPrefix}%`);
+      conds.push(`s.file LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(filter.pathPrefix));
     }
     if (filter.excludePath) {
-      conds.push(`s.file NOT LIKE ?`);
-      args.push(`${filter.excludePath}%`);
+      conds.push(`s.file NOT LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(filter.excludePath));
     }
     if (filter.kinds?.length) {
       conds.push(`s.kind IN (${placeholders(filter.kinds.length)})`);
@@ -1572,8 +1589,8 @@ export class SqliteCodeStore implements CodeStore {
     const conds = [`s.kind IN ('function','method')`];
     const args: unknown[] = [];
     if (query.pathPrefix) {
-      conds.push(`s.file LIKE ?`);
-      args.push(`${query.pathPrefix}%`);
+      conds.push(`s.file LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(query.pathPrefix));
     }
     const rows = this.all(
       `SELECT ${SYMBOL_COLS}, COUNT(e.dst) AS fanOut
@@ -1593,12 +1610,12 @@ export class SqliteCodeStore implements CodeStore {
     const conds = [`s.exported = 1`, `s.kind <> 'module'`];
     const args: unknown[] = [];
     if (filter.pathPrefix) {
-      conds.push(`s.file LIKE ?`);
-      args.push(`${filter.pathPrefix}%`);
+      conds.push(`s.file LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(filter.pathPrefix));
     }
     if (filter.excludePath) {
-      conds.push(`s.file NOT LIKE ?`);
-      args.push(`${filter.excludePath}%`);
+      conds.push(`s.file NOT LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(filter.excludePath));
     }
     // No incoming edge from a test-file symbol at depth 1 (direct callers only).
     conds.push(
@@ -1620,8 +1637,8 @@ export class SqliteCodeStore implements CodeStore {
     if (opts.confirmedOnly === true) conds.push(`e.confidence <> 'fuzzy'`);
     if (opts.excludeTest === true) conds.push(`COALESCE(e.test, 0) = 0`);
     if (opts.pathPrefix) {
-      conds.push(`a.file LIKE ? AND b.file LIKE ?`);
-      args.push(`${opts.pathPrefix}%`, `${opts.pathPrefix}%`);
+      conds.push(`a.file LIKE ? ESCAPE '\\' AND b.file LIKE ? ESCAPE '\\'`);
+      args.push(likePrefix(opts.pathPrefix), likePrefix(opts.pathPrefix));
     }
     const rows = this.all(
       `SELECT DISTINCT a.file AS af, b.file AS bf, a.qualified AS aq, b.qualified AS bq

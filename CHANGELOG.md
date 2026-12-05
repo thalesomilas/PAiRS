@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A call such as `seen.add()` or `map.set()` was counted as `resolved` onto the one workspace function or method of that name, so `rename_symbol` could rewrite unrelated built-in calls. Built-in member names on an unknown receiver are now `fuzzy` (or no link, for a function local to another function). Indexes rebuild once.
+
+### Live Changes, caller counts, diagrams
+
+- Live Changes opens on the net result *since you last looked*, ranked by consequences: what needs attention plays, the rest is counted and opens on request. *PAiRS: Mark Changes Reviewed* starts again.
+- Live Changes can be narrowed to a folder or module, and a long view starts by saying which modules changed.
+- Live Changes follows the repository's other git worktrees, found automatically (`pairs.liveView.worktrees`, `pairs.liveView.maxWorktrees`).
+- Live Changes shares the look of the Relations view: PAiRS toolbar, kind-colored nodes, relation-colored arrows with a legend.
+- **Live Changes:** saves play as an animated, plain-language account of what changed in the code's structure (*PAiRS: Open Live Changes*), and are listed in the PAiRS panel. Recording to `.pairs/recordings/` with later replay is opt-in (`pairs.liveView.record`, off by default). Uses no model tokens.
+- Caller and subtype counts above declarations (`pairs.codeLens.enabled`).
+- *PAiRS: Export Diagram*: class diagram, call graph or module map as Mermaid.
+- `class_diagram` tool and `pairs class_diagram` command.
+- Integration tests that run inside VS Code (`npm run test:vscode`), and a Live Changes GIF in the README (`npm run record-demo`).
+
 ## 0.28.4
 
 ### Marketplace readiness

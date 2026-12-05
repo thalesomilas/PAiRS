@@ -20,6 +20,7 @@ export const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
   // bare `pairs diff_impact` must mean "the working tree", not a missing arg.
   diff_impact: [],
   hierarchy: ['name', 'path', 'depth'],
+  class_diagram: ['name', 'path', 'depth'],
   who_calls: ['name', 'direction', 'path', 'includeTests'],
   file_deps: ['path', 'direction'],
   module_map: ['boundary'],

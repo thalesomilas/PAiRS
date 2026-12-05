@@ -11,6 +11,8 @@
  */
 
 export interface WatchSink {
+  /** Called before any path of a flush is touched. A failure is ignored. */
+  onFlushStart?(changed: string[], removed: string[]): void | Promise<void>;
   indexFile(path: string): Promise<unknown>;
   removeFile(path: string): Promise<unknown>;
   /** Called once per flush after all files settled (drive rule re-check / UI refresh). */
@@ -80,6 +82,12 @@ export class WatchQueue {
     this.flushChain = this.flushChain.then(async () => {
       const changed: string[] = [];
       const removed: string[] = [];
+      try {
+        const of = (k: 'change' | 'delete'): string[] => [...batch].filter(([, v]) => v === k).map(([p]) => p);
+        await this.sink.onFlushStart?.(of('change'), of('delete'));
+      } catch {
+        /* observers must never block indexing */
+      }
       for (const [path, kind] of batch) {
         try {
           if (kind === 'delete') {

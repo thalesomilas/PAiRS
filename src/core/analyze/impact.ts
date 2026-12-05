@@ -59,6 +59,9 @@ const CONFIDENCE_RANK: Record<EdgeConfidence, number> = { resolved: 0, fuzzy: 1,
 function weaker(a: EdgeConfidence, b: EdgeConfidence): EdgeConfidence {
   return CONFIDENCE_RANK[a] >= CONFIDENCE_RANK[b] ? a : b;
 }
+function stronger(a: EdgeConfidence, b: EdgeConfidence): EdgeConfidence {
+  return CONFIDENCE_RANK[a] <= CONFIDENCE_RANK[b] ? a : b;
+}
 
 /**
  * @param maxDepth stop after this many hops (default 5). depth ≤ 0 → 1.
@@ -107,10 +110,9 @@ export async function impact(
     for (const e of edges) {
       if (e.fromId === id) continue; // exclude self-edges (e.g. a recursive function calling itself)
       const prior = seen.get(e.fromId);
-      // A path's confidence is its weakest edge; here we approximate that with
-      // just the confidence of the edge that reached this node, since the frontier
-      // was already reached at <= the current depth via at-least-as-strong paths.
-      const conf = e.confidence;
+      // A path is only as strong as its weakest edge. The seed has no entry;
+      // every other target was settled in the previous hop.
+      const conf = weaker(seen.get(e.toId)?.confidence ?? 'resolved', e.confidence);
       if (!prior) {
         if (seen.size >= maxNodes) {
           capped = true;
@@ -120,7 +122,7 @@ export async function impact(
         next.push(e.fromId);
       } else if (prior.depth === hop) {
         // same-depth alternate path: keep the strongest confidence.
-        prior.confidence = prior.confidence === 'resolved' ? 'resolved' : (conf === 'resolved' ? 'resolved' : weaker(prior.confidence, conf));
+        prior.confidence = stronger(prior.confidence, conf);
       }
     }
     frontier = next;

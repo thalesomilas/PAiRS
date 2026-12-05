@@ -193,6 +193,7 @@ Run tests:
 ```bash
 npm test           # Run once
 npm run test:watch # Watch mode
+npm run test:vscode # Integration tests inside a real VS Code (test/vscode/; headless: xvfb-run -a)
 ```
 
 ---

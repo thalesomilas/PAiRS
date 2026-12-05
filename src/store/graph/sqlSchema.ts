@@ -32,7 +32,7 @@
  * "confirmed" onto a free function the calling file does not import. Both
  * change stored edges, so existing indexes are rebuilt.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(

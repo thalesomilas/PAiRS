@@ -15,6 +15,7 @@ import { impact, IMPACT_MAX_NODES } from '../analyze/impact';
 import { diffImpact } from '../analyze/diffImpact';
 import type { DiffHunk } from '../analyze/diffImpact';
 import { hierarchy } from '../analyze/hierarchy';
+import { classDiagram, renderClassDiagram } from '../analyze/classDiagram';
 import { moduleMap, moduleKeyOf, moduleNeighbours } from '../analyze/moduleMap';
 import type { ModuleMap } from '../analyze/moduleMap';
 import { planRename, applyPlan } from './rename';
@@ -765,6 +766,20 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         lines.push('\nNo descendants (nothing extends/implements this).');
       }
       return lines.join('\n');
+    },
+
+    async class_diagram(input) {
+      const res = await classDiagram(store, input, deps.readSource);
+      if ('error' in res) {
+        const scope = input.path ? ` under "${input.path}"` : '';
+        if (res.error === 'not_found') return `No class/interface/struct/trait/enum named "${res.name}"${scope}.`;
+        const rows = res.candidates.slice(0, PATHS_SHOWN).map((c) => `  - ${citeBare(c)}`);
+        return `"${res.name}" is ambiguous (${res.candidates.length} types); pass path or a qualified name:\n${rows.join('\n')}`;
+      }
+      if (res.types.length === 0) return `No classes/interfaces/structs/traits/enums indexed${input.path ? ` under "${input.path}"` : ''}.`;
+      const out = renderClassDiagram(res);
+      // A Mermaid comment, so the output stays a valid diagram.
+      return res.omitted === 0 ? out : `${out}\n%% ${moreFooter(res.omitted, { limit: input.limit, max: 200 }).trim()}`;
     },
 
     async who_calls(input) {

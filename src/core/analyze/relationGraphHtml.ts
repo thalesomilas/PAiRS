@@ -14,44 +14,19 @@
  * light, dark and high-contrast themes alike.
  */
 
+import { KIND_JS, THEME_CSS } from './webviewTheme';
+
 function attr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
-const STYLE = String.raw`
-:root {
-  --brand: #c026d3; --brand2: #7c3aed;
-  --bg: var(--vscode-editor-background, #1e1e1e);
-  --fg: var(--vscode-foreground, #cccccc);
-  --muted: var(--vscode-descriptionForeground, #999999);
-  --line: var(--vscode-panel-border, rgba(128,128,128,.35));
-  --r-calls: #3b82f6; --r-extends: #f59e0b; --r-implements: #f59e0b; --r-uses: #14b8a6;
-  --r-reads: #22c55e; --r-writes: #ef4444; --r-type: #06b6d4; --r-imports: #a78bfa;
-}
-* { box-sizing: border-box; }
-html, body { height: 100%; }
-body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
-  font-family: var(--vscode-font-family, sans-serif); font-size: 12px; overflow: hidden; user-select: none; }
+const STYLE = THEME_CSS + String.raw`
 
-#bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 10px;
-  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--brand) 7%, var(--bg)); }
-.brand { color: #fff; font-weight: 700; letter-spacing: .3px; padding: 2px 9px; border-radius: 6px;
-  background: linear-gradient(135deg, var(--brand), var(--brand2)); box-shadow: 0 1px 6px color-mix(in srgb, var(--brand) 40%, transparent); }
-.grp { display: inline-flex; align-items: center; gap: 2px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
 .lbl { color: var(--muted); margin: 0 3px; }
-button.tb { font: inherit; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: 5px;
-  padding: 1px 7px; min-width: 24px; height: 22px; cursor: pointer; position: relative; }
-button.tb:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.2)); }
-button.tb:disabled { opacity: .35; cursor: default; }
-button.tb.on { color: #fff; background: linear-gradient(135deg, var(--brand), var(--brand2)); }
 button.tb:focus-visible, .node:focus-visible, .pill:focus-visible, .choice:focus-visible, .tog:focus-visible, #wrap:focus-visible { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); outline-offset: 1px; }
 button.tb.stale::after { content: ''; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--brand); box-shadow: 0 0 0 2px var(--bg); animation: blink 1.4s ease-in-out infinite; }
 #depthv { min-width: 14px; text-align: center; font-weight: 700; }
-.legend { display: inline-flex; gap: 8px; margin-left: auto; color: var(--muted); flex-wrap: wrap; }
-.legend span { display: inline-flex; align-items: center; gap: 4px; }
-.legend i { display: inline-block; width: 16px; height: 0; border-top: 2.5px solid; border-radius: 2px; }
-.legend i.dash { border-top-style: dashed; }
 #busy { width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--brand) 30%, transparent);
   border-top-color: var(--brand); animation: spin .7s linear infinite; visibility: hidden; }
 body.busy #busy { visibility: visible; }
@@ -74,9 +49,7 @@ svg#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .hdr b { background: rgba(255,255,255,.25); border-radius: 8px; padding: 0 6px; font-size: 11px; }
 .hdr.none { color: var(--muted); background: transparent; border: 1px dashed var(--line); box-shadow: none; font-weight: 400; }
 
-.node { position: absolute; width: 200px; height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 9px 0 6px;
-  border-radius: 8px; cursor: pointer; background: color-mix(in srgb, var(--k) 15%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--k) 45%, transparent); border-left: 4px solid var(--k);
+.node { position: absolute; width: 200px; height: 40px;
   transition: transform .12s ease, background .12s ease, box-shadow .12s ease, opacity .15s; }
 #stage.anim .node, #stage.anim .pill, .node.new, .pill.new { animation: pop .28s ease-out both; animation-delay: calc(var(--d, 0) * 45ms); }
 .node:hover { background: color-mix(in srgb, var(--k) 27%, var(--bg)); transform: translateY(-1px);
@@ -87,11 +60,6 @@ svg#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .node.rec { border-style: dashed; }
 .node.test { opacity: .72; }
 .node.test .loc::before { content: "test · "; color: var(--r-reads); }
-.kc { flex: none; width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; background: var(--k); color: #fff;
-  font: 700 11px var(--vscode-editor-font-family, monospace); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
-.txt { min-width: 0; flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
-.nm { font: 600 12px var(--vscode-editor-font-family, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.loc { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cnt { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; }
 .center { width: 250px; height: 60px; border: 2px solid var(--brand); border-radius: 12px; padding-left: 10px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 24%, var(--bg)), color-mix(in srgb, var(--k) 22%, var(--bg)));
@@ -112,11 +80,6 @@ svg#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 
 #msg { position: absolute; inset: 0; display: none; place-items: center; padding: 24px; }
 #msg.show { display: grid; }
-.card { max-width: 560px; text-align: center; line-height: 1.6; }
-.card h2 { margin: 0 0 6px; font-size: 15px; }
-.card .spark { font-size: 30px; background: linear-gradient(135deg, var(--brand), var(--brand2), #2563eb); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.card .tips { color: var(--muted); margin-top: 10px; }
-.card kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 11px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 10px; }
 .choice { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 5px; border-radius: 8px; cursor: pointer;
   background: color-mix(in srgb, var(--k) 15%, var(--bg)); border: 1px solid color-mix(in srgb, var(--k) 45%, transparent); }
@@ -139,13 +102,7 @@ const SCRIPT = String.raw`
 (function () {
   var vscode = acquireVsCodeApi();
   var W = 200, H = 40, CW = 250, CH = 60, GAP = 64, ROW = 50, PILL = 26, PADX = 30, PADY = 46;
-  var KIND = {
-    'function': ['ƒ', '#7c3aed'], method: ['m', '#7c3aed'], macro: ['#', '#7c3aed'],
-    'class': ['C', '#c2410c'], struct: ['S', '#c2410c'], impl: ['⊕', '#c2410c'],
-    'interface': ['I', '#2563eb'], trait: ['T', '#2563eb'], 'enum': ['E', '#a16207'],
-    field: ['F', '#0f766e'], 'var': ['v', '#0f766e'], param: ['p', '#0f766e'], 'const': ['K', '#0f766e'], 'static': ['s', '#0f766e'],
-    module: ['M', '#475569']
-  };
+  var KIND = ${KIND_JS};
   var REL = { calls: 'calls', 'extends': 'extends', 'implements': 'implements', uses: 'uses', reads: 'reads', writes: 'writes', type: 'type', imports: 'imports' };
   var SIDE_COLOR = { 'in': '#2563eb', out: '#7c3aed' };
 
@@ -459,7 +416,7 @@ export function relationsHtml(nonce: string, cspSource: string): string {
 <style>${STYLE}</style>
 </head>
 <body>
-<div id="bar">
+<div id="bar" class="bar">
   <span class="brand">✦ PAiRS</span>
   <span class="grp">
     <button class="tb" id="back" title="Back (Alt+←)" aria-label="Back" disabled>‹</button>

@@ -1,0 +1,504 @@
+/**
+ * What a burst of saves changed in the code graph, as a self-contained
+ * {@link Scene}. Symbol ids change on every re-parse and the store keeps no
+ * history, so a baseline is snapshotted (keyed by names) before the first
+ * re-index of a burst and compared once the burst is quiet.
+ *
+ * Pure core: CodeStore plus an injected source reader.
+ */
+
+import * as crypto from 'node:crypto';
+import type { CodeStore } from '../../store/graph/codeStore';
+import { isTestPath, type EdgeKind, type SymbolKind } from '../indexer/types';
+import { moduleKeyOf } from '../analyze/moduleMap';
+
+export type ReadSource = (file: string) => string | null;
+export type ChangeState = 'added' | 'removed' | 'changed' | 'renamed' | 'context';
+
+export interface SceneNode {
+  /** `kind file qualified`: stable across re-parses. */
+  key: string;
+  name: string;
+  qualified: string;
+  kind: SymbolKind;
+  file: string;
+  line: number;
+  state: ChangeState;
+  previousName?: string;
+  signature?: { before: string; after: string };
+  /** First sentence of the author's doc comment. */
+  doc?: string;
+  /** Visible outside its file, where the language says so. */
+  exported?: boolean;
+}
+
+export interface SceneLink {
+  from: string;
+  to: string;
+  kind: EdgeKind;
+  /** `context`: unchanged, drawn to show who is affected. */
+  state: 'added' | 'removed' | 'context';
+  uncertain: boolean;
+}
+
+export interface Affected {
+  key: string;
+  callers: number;
+  /** A few of the unchanged callers. */
+  who?: SceneNode[];
+}
+
+/** A dependency between two modules that did not exist at the baseline. */
+export interface ModuleChange {
+  from: string;
+  to: string;
+  cycle: boolean;
+  /** Indices into `scene.links` that make up the dependency. */
+  links: number[];
+}
+
+/** What the net view is compared with. */
+export type Since = 'reviewed' | 'session';
+
+export interface Scene {
+  v: 1;
+  id: string;
+  at: number;
+  files: { path: string; status: 'added' | 'changed' | 'removed' }[];
+  nodes: SceneNode[];
+  links: SceneLink[];
+  /** Changed, renamed or removed symbols that other code calls. */
+  affected: Affected[];
+  /** Only on net scenes. */
+  modules?: ModuleChange[];
+  /** Set when the scene comes from another git worktree. */
+  source?: string;
+  /** Files that stopped parsing: reported once they parse again. */
+  writing: string[];
+  /** Changed symbols left out of an oversized scene. */
+  omitted: number;
+}
+
+interface Sym extends Omit<SceneNode, 'state' | 'previousName' | 'signature'> {
+  endLine: number;
+  signature: string;
+  hash?: string;
+}
+
+interface End {
+  key: string;
+  name: string;
+  qualified: string;
+  kind: SymbolKind;
+  file: string;
+  line: number;
+}
+
+interface Link {
+  kind: EdgeKind;
+  from: End;
+  to: End;
+  uncertain: boolean;
+}
+
+interface FileSnapshot {
+  exists: boolean;
+  broken: boolean;
+  symbols: Map<string, Sym>;
+}
+
+const RELATION_KINDS: readonly EdgeKind[] = ['EXTENDS', 'IMPLEMENTS', 'CALLS', 'READS', 'WRITES', 'REFERENCES', 'DEPENDS_ON', 'IMPORTS'];
+const KIND_LIST = RELATION_KINDS.map((k) => `'${k}'`).join(', ');
+/** Limits of one burst's scene; the net view is ranked first, so it gets far more room. */
+const BURST_LIMITS = { nodes: 150, links: 300 };
+const NET_LIMITS = { nodes: 3000, links: 6000 };
+const MAX_CALLERS_NAMED = 6;
+
+/** Files as they were before they first changed after some point in time. */
+interface Mark {
+  files: Map<string, FileSnapshot>;
+  links: Map<string, Link>;
+}
+
+const newMark = (): Mark => ({ files: new Map(), links: new Map() });
+
+function remember(mark: Mark, file: string, snap: FileSnapshot, links: readonly Link[]): void {
+  if (mark.files.has(file)) return;
+  // Links to files already in the mark were captured with those files.
+  for (const l of links) {
+    const other = l.from.file === file ? l.to.file : l.from.file;
+    if (other === file || !mark.files.has(other)) mark.links.set(linkKey(l), l);
+  }
+  mark.files.set(file, snap);
+}
+
+interface Comparison {
+  files: Scene['files'];
+  writing: string[];
+  before: Map<string, Sym>;
+  after: Map<string, Sym>;
+  beforeLinks: Map<string, Link>;
+  afterLinks: Map<string, Link>;
+}
+
+const symKey = (kind: string, file: string, qualified: string): string => `${kind} ${file} ${qualified}`;
+const linkKey = (l: Link): string => `${l.kind} ${l.from.key} ${l.to.key}`;
+const baseName = (file: string): string => file.slice(file.lastIndexOf('/') + 1);
+
+export function firstSentence(doc: string | null): string | undefined {
+  if (!doc) return undefined;
+  const text = doc.replace(/^[\s/*#]+/gm, '').split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim();
+  const end = /[.!?](\s|$)/.exec(text);
+  const s = end ? text.slice(0, end.index + 1) : text;
+  if (!s || s.startsWith('@')) return undefined;
+  return s.length > 160 ? `${s.slice(0, 157)}…` : s;
+}
+
+/**
+ * Hash of a symbol's own lines: its children are left out (a changed method is
+ * not also a changed class), its name is masked (so a rename keeps the hash),
+ * and indentation and blank lines do not count.
+ */
+function bodyHash(lines: string[], start: number, end: number, name: string, children: [number, number][]): string {
+  const own: string[] = [];
+  for (let n = start; n <= end && n <= lines.length; n++) {
+    if (children.some(([a, b]) => n >= a && n <= b)) continue;
+    const t = lines[n - 1]!.trim();
+    if (t) own.push(t);
+  }
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const text = own.join('\n').replace(new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, 'g'), '\u0001');
+  return crypto.createHash('sha1').update(text).digest('hex');
+}
+
+export class ChangeTracker {
+  /** Last seen body hashes per file; the disk no longer has the old text once we hear of a change. */
+  private bodies = new Map<string, Map<string, string>>();
+  /** The current burst. */
+  private burst = newMark();
+  /** Long-lived baselines for the net view. */
+  private marks: Record<Since, Mark> = { reviewed: newMark(), session: newMark() };
+  private chain: Promise<unknown> = Promise.resolve();
+  private seq = 0;
+
+  constructor(
+    private readonly store: CodeStore,
+    private readonly read: ReadSource,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  private serial<T>(op: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(op, op);
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Remember the bodies of everything indexed, so later edits inside a body are noticed. */
+  async seed(): Promise<void> {
+    let n = 0;
+    for (const f of await this.store.listFiles()) {
+      // One queue entry per file, so a save during seeding is not held up.
+      await this.serial(async () => {
+        if (this.burst.files.has(f.path) || this.bodies.has(f.path)) return;
+        this.bodies.set(f.path, this.hashes(f.path, await this.snapshot(f.path)));
+      });
+      if (++n % 50 === 0) await new Promise((r) => setImmediate(r));
+    }
+  }
+
+  /** Call before re-indexing `files`. Repeated calls extend the same burst. */
+  begin(files: readonly string[]): Promise<void> {
+    return this.serial(async () => {
+      for (const file of files) {
+        if (this.burst.files.has(file)) continue;
+        const snap = await this.snapshot(file);
+        const known = this.bodies.get(file);
+        for (const [k, s] of snap.symbols) s.hash = known?.get(k);
+        const links = await this.links(file);
+        for (const mark of [this.burst, this.marks.reviewed, this.marks.session]) remember(mark, file, snap, links);
+      }
+    });
+  }
+
+  /** The burst is quiet: what changed since {@link begin}, or null if nothing structural did. */
+  end(): Promise<Scene | null> {
+    return this.serial(async () => {
+      const base = this.burst;
+      this.burst = newMark();
+      const diff = await this.compare(base, (file, now) => this.bodies.set(file, this.hashes(file, now)).get(file)!);
+      // A half-written file keeps its old baseline for the next burst.
+      for (const file of diff.writing) {
+        this.burst.files.set(file, base.files.get(file)!);
+        for (const [k, l] of base.links) if (l.from.file === file || l.to.file === file) this.burst.links.set(k, l);
+      }
+      const scene = buildScene(diff, BURST_LIMITS);
+      if (scene.nodes.length === 0 && scene.links.length === 0 && diff.writing.length === 0) return null;
+      const at = this.now();
+      return { v: 1, id: `${at}-${++this.seq}`, at, files: diff.files, writing: diff.writing, ...scene };
+    });
+  }
+
+  /**
+   * The difference between a baseline and the code as it is now: whatever was
+   * added and taken away again in between does not show. Null if nothing differs.
+   */
+  net(since: Since): Promise<Scene | null> {
+    return this.serial(async () => {
+      const diff = await this.compare(this.marks[since], (file) => this.bodies.get(file) ?? new Map());
+      const scene = buildScene(diff, NET_LIMITS);
+      if (scene.nodes.length === 0 && scene.links.length === 0 && diff.writing.length === 0) return null;
+      const modules = await this.newModuleDependencies(scene.links, scene.nodes);
+      return { v: 1, id: `net-${since}`, at: this.now(), files: diff.files, writing: diff.writing, modules, ...scene };
+    });
+  }
+
+  /** The developer has seen it all: the "since I last looked" baseline starts again. */
+  markReviewed(): Promise<void> {
+    return this.serial(async () => {
+      // Changes of a burst that is still open have not been shown yet.
+      this.marks.reviewed = { files: new Map(this.burst.files), links: new Map(this.burst.links) };
+    });
+  }
+
+  /** `hashesOf` gives the body hashes that go with a file's current symbols. */
+  private async compare(base: Mark, hashesOf: (file: string, now: FileSnapshot) => Map<string, string>): Promise<Comparison> {
+    const out: Comparison = { files: [], writing: [], before: new Map(), after: new Map(), beforeLinks: new Map(), afterLinks: new Map() };
+    const settled = new Set<string>();
+    for (const [file, was] of base.files) {
+      const now = await this.snapshot(file);
+      if (now.broken && !was.broken) {
+        out.writing.push(file);
+        continue;
+      }
+      settled.add(file);
+      const hashes = hashesOf(file, now);
+      for (const [k, s] of now.symbols) out.after.set(k, { ...s, hash: hashes.get(k) });
+      for (const [k, s] of was.symbols) out.before.set(k, s);
+      for (const l of await this.links(file)) out.afterLinks.set(linkKey(l), l);
+      if (was.exists || now.exists) out.files.push({ path: file, status: !was.exists ? 'added' : !now.exists ? 'removed' : 'changed' });
+    }
+    // Links of a half-written file wait with it.
+    const held = new Set(out.writing);
+    const comparable = (links: Map<string, Link>): Map<string, Link> =>
+      new Map([...links].filter(([, l]) => (settled.has(l.from.file) || settled.has(l.to.file)) && !held.has(l.from.file) && !held.has(l.to.file)));
+    out.beforeLinks = comparable(base.links);
+    out.afterLinks = comparable(out.afterLinks);
+    return out;
+  }
+
+  /** Module pairs whose every resolved connection is new, and whether they close a loop. Tests do not count. */
+  private async newModuleDependencies(links: readonly SceneLink[], nodes: readonly SceneNode[]): Promise<ModuleChange[]> {
+    const fileOf = new Map(nodes.map((n) => [n.key, n.file]));
+    const pairOf = (a: string, b: string): string | null => {
+      const from = moduleKeyOf(a);
+      const to = moduleKeyOf(b);
+      return from === to || isTestPath(a) || isTestPath(b) ? null : `${from}\n${to}`;
+    };
+    const added = new Map<string, { ends: Set<string>; links: number[] }>();
+    const existed = new Set<string>();
+    links.forEach((l, i) => {
+      if (l.uncertain || l.state === 'context') return;
+      const pair = pairOf(fileOf.get(l.from)!, fileOf.get(l.to)!);
+      if (pair === null) return;
+      if (l.state === 'removed') {
+        existed.add(pair);
+        return;
+      }
+      const entry = added.get(pair) ?? { ends: new Set<string>(), links: [] };
+      entry.ends.add(`${l.from}\n${l.to}`);
+      entry.links.push(i);
+      added.set(pair, entry);
+    });
+    if (added.size === 0) return [];
+    const rows = await this.store.query(
+      `SELECT a.file AS f, b.file AS t, COUNT(DISTINCT a.kind || ' ' || a.qualified || ' ' || b.kind || ' ' || b.qualified) AS n
+       FROM Edge e JOIN Symbol a ON a.id = e.src JOIN Symbol b ON b.id = e.dst
+       WHERE e.kind IN (${KIND_LIST}) AND e.confidence = 'resolved' AND a.file <> b.file
+       GROUP BY a.file, b.file`
+    );
+    const total = new Map<string, number>();
+    const graph = new Map<string, Set<string>>();
+    for (const r of rows) {
+      const pair = pairOf(String(r.f), String(r.t));
+      if (pair === null) continue;
+      total.set(pair, (total.get(pair) ?? 0) + Number(r.n));
+      const [from, to] = pair.split('\n') as [string, string];
+      graph.set(from, (graph.get(from) ?? new Set()).add(to));
+    }
+    const reaches = (start: string, goal: string): boolean => {
+      const seen = new Set([start]);
+      const todo = [start];
+      while (todo.length) {
+        for (const next of graph.get(todo.pop()!) ?? []) {
+          if (next === goal) return true;
+          if (!seen.has(next)) {
+            seen.add(next);
+            todo.push(next);
+          }
+        }
+      }
+      return false;
+    };
+    const out: ModuleChange[] = [];
+    for (const [pair, entry] of added) {
+      const n = total.get(pair) ?? 0;
+      if (existed.has(pair) || n === 0 || n > entry.ends.size) continue;
+      const [from, to] = pair.split('\n') as [string, string];
+      out.push({ from, to, cycle: reaches(to, from), links: entry.links });
+    }
+    return out;
+  }
+
+  private async snapshot(file: string): Promise<FileSnapshot> {
+    const record = (await this.store.query(`SELECT parseError FROM File WHERE path = ?`, { file }))[0];
+    const symbols = new Map<string, Sym>();
+    const rows = await this.store.query(
+      `SELECT name, qualified, kind, startLine, endLine, signature, doc, exported FROM Symbol WHERE file = ? AND kind <> 'module' ORDER BY startLine`,
+      { file }
+    );
+    for (const r of rows) {
+      const kind = r.kind as SymbolKind;
+      const qualified = String(r.qualified);
+      // Overloads share a name: number them so adding or dropping one shows.
+      let key = symKey(kind, file, qualified);
+      for (let i = 2; symbols.has(key); i++) key = `${symKey(kind, file, qualified)} ${i}`;
+      const doc = firstSentence(r.doc == null ? null : String(r.doc));
+      symbols.set(key, {
+        key,
+        name: String(r.name),
+        qualified,
+        kind,
+        file,
+        line: Number(r.startLine),
+        endLine: Number(r.endLine),
+        signature: r.signature == null ? '' : String(r.signature),
+        ...(doc ? { doc } : {}),
+        ...(Number(r.exported) === 1 ? { exported: true } : {}),
+      });
+    }
+    return { exists: record !== undefined, broken: Number(record?.parseError ?? 0) === 1, symbols };
+  }
+
+  private hashes(file: string, snap: FileSnapshot): Map<string, string> {
+    const out = new Map<string, string>();
+    const source = snap.symbols.size ? this.read(file) : null;
+    if (source === null) return out;
+    const lines = source.split('\n');
+    const spans = [...snap.symbols.values()];
+    for (const sym of spans) {
+      const children = spans
+        .filter((c) => c !== sym && c.line >= sym.line && c.endLine <= sym.endLine && c.endLine - c.line < sym.endLine - sym.line)
+        .map((c): [number, number] => [c.line, c.endLine]);
+      out.set(sym.key, bodyHash(lines, sym.line, sym.endLine, sym.name, children));
+    }
+    return out;
+  }
+
+  private async links(file: string): Promise<Link[]> {
+    const rows = await this.store.query(
+      `SELECT e.kind AS kind, e.confidence AS conf,
+              a.name AS an, a.qualified AS aq, a.kind AS ak, a.file AS af, a.startLine AS al,
+              b.name AS bn, b.qualified AS bq, b.kind AS bk, b.file AS bf, b.startLine AS bl
+       FROM Edge e JOIN Symbol a ON a.id = e.src JOIN Symbol b ON b.id = e.dst
+       WHERE e.kind IN (${KIND_LIST}) AND (a.file = ? OR b.file = ?)`,
+      { a: file, b: file }
+    );
+    const end = (r: Record<string, unknown>, p: 'a' | 'b'): End => {
+      const kind = r[`${p}k`] as SymbolKind;
+      const f = String(r[`${p}f`]);
+      const qualified = kind === 'module' ? baseName(f) : String(r[`${p}q`]);
+      return { key: symKey(kind, f, qualified), name: kind === 'module' ? baseName(f) : String(r[`${p}n`]), qualified, kind, file: f, line: Number(r[`${p}l`]) };
+    };
+    const out = new Map<string, Link>();
+    for (const r of rows) {
+      const l: Link = { kind: r.kind as EdgeKind, from: end(r, 'a'), to: end(r, 'b'), uncertain: r.conf !== 'resolved' };
+      const prev = out.get(linkKey(l));
+      if (!prev || (prev.uncertain && !l.uncertain)) out.set(linkKey(l), l);
+    }
+    return [...out.values()];
+  }
+}
+
+function node(s: Sym, state: ChangeState, extra: Partial<SceneNode> = {}): SceneNode {
+  const { key, name, qualified, kind, file, line, doc, exported } = s;
+  return { key, name, qualified, kind, file, line, state, ...(doc ? { doc } : {}), ...(exported ? { exported } : {}), ...extra };
+}
+
+const contextNode = ({ key, name, qualified, kind, file, line }: End): SceneNode => ({ key, name, qualified, kind, file, line, state: 'context' });
+
+/** What differs between the two sides of a comparison. */
+function buildScene(
+  { before, after, beforeLinks, afterLinks }: Comparison,
+  limits: { nodes: number; links: number }
+): Pick<Scene, 'nodes' | 'links' | 'affected' | 'omitted'> {
+  const added = [...after.values()].filter((s) => !before.has(s.key));
+  const removed = [...before.values()].filter((s) => !after.has(s.key));
+  const changed = new Map<string, SceneNode>();
+
+  // A rename is a removal and an addition with the same body; only unambiguous pairs count.
+  const renames = new Map<string, string>();
+  const sig = (s: Sym): string => `${s.kind} ${s.file} ${s.hash}`;
+  for (const gone of removed) {
+    if (!gone.hash) continue;
+    const to = added.filter((s) => s.hash && sig(s) === sig(gone));
+    if (to.length !== 1 || removed.filter((s) => s.hash && sig(s) === sig(gone)).length !== 1) continue;
+    renames.set(gone.key, to[0]!.key);
+    changed.set(to[0]!.key, node(to[0]!, 'renamed', { previousName: gone.name }));
+  }
+  for (const s of added) if (!changed.has(s.key)) changed.set(s.key, node(s, 'added'));
+  for (const s of removed) if (!renames.has(s.key)) changed.set(s.key, node(s, 'removed'));
+  for (const s of after.values()) {
+    const was = before.get(s.key);
+    if (!was) continue;
+    const resigned = was.signature !== s.signature;
+    if (resigned || (was.hash && s.hash && was.hash !== s.hash)) {
+      changed.set(s.key, node(s, 'changed', resigned ? { signature: { before: was.signature, after: s.signature } } : {}));
+    }
+  }
+
+  // Incoming calls to what changed, counted before the old links disappear.
+  const callers = new Map<string, Map<string, End>>();
+  for (const l of beforeLinks.values()) {
+    if (l.kind !== 'CALLS' || l.uncertain || l.from.key === l.to.key || changed.has(l.from.key)) continue;
+    const key = renames.get(l.to.key) ?? l.to.key;
+    const n = changed.get(key);
+    if (!n || !(n.state === 'removed' || n.state === 'renamed' || n.signature)) continue;
+    callers.set(key, (callers.get(key) ?? new Map()).set(l.from.key, l.from));
+  }
+
+  // Links under the new names, so a rename does not read as rewiring.
+  const renamed = (e: End): End => {
+    const to = renames.get(e.key);
+    return to ? after.get(to)! : e;
+  };
+  const was = new Map<string, Link>();
+  for (const l of beforeLinks.values()) {
+    const m = { ...l, from: renamed(l.from), to: renamed(l.to) };
+    was.set(linkKey(m), m);
+  }
+  const delta: { link: Link; state: 'added' | 'removed' }[] = [];
+  for (const [k, l] of afterLinks) if (!was.has(k)) delta.push({ link: l, state: 'added' });
+  for (const [k, l] of was) if (!afterLinks.has(k)) delta.push({ link: l, state: 'removed' });
+  const calls = new Set(delta.filter((d) => d.link.kind === 'CALLS').map((d) => `${d.state} ${d.link.from.key} ${d.link.to.key}`));
+  const kept = delta
+    .filter((d) => d.link.from.key !== d.link.to.key)
+    .filter((d) => !((d.link.kind === 'REFERENCES' || d.link.kind === 'DEPENDS_ON') && calls.has(`${d.state} ${d.link.from.key} ${d.link.to.key}`)));
+
+  const nodes = new Map([...changed].slice(0, limits.nodes));
+  const links: SceneLink[] = [];
+  for (const { link, state } of kept.slice(0, limits.links)) {
+    for (const e of [link.from, link.to]) {
+      if (nodes.has(e.key)) continue;
+      nodes.set(e.key, contextNode(e));
+    }
+    links.push({ from: link.from.key, to: link.to.key, kind: link.kind, state, uncertain: link.uncertain });
+  }
+  return {
+    nodes: [...nodes.values()],
+    links,
+    affected: [...callers]
+      .filter(([k]) => nodes.has(k))
+      .map(([key, who]) => ({ key, callers: who.size, who: [...who.values()].slice(0, MAX_CALLERS_NAMED).map(contextNode) })),
+    omitted: Math.max(0, changed.size - limits.nodes),
+  };
+}

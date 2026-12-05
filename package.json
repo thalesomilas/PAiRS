@@ -84,16 +84,120 @@
       {
         "command": "pairs.showMenu",
         "title": "PAiRS: Show Menu"
+      },
+      {
+        "command": "pairs.clearActivity",
+        "title": "PAiRS: Clear Live Changes",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "pairs.openLiveView",
+        "title": "PAiRS: Open Live Changes",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "pairs.startRecording",
+        "title": "PAiRS: Start Recording Changes"
+      },
+      {
+        "command": "pairs.stopRecording",
+        "title": "PAiRS: Stop Recording Changes"
+      },
+      {
+        "command": "pairs.replayRecording",
+        "title": "PAiRS: Replay Recording…"
+      },
+      {
+        "command": "pairs.saveRecentChanges",
+        "title": "PAiRS: Save Recent Changes as Recording"
+      },
+      {
+        "command": "pairs.deleteRecordings",
+        "title": "PAiRS: Delete Recordings"
+      },
+      {
+        "command": "pairs.exportDiagram",
+        "title": "PAiRS: Export Diagram (Mermaid)"
+      },
+      {
+        "command": "pairs.markReviewed",
+        "title": "PAiRS: Mark Changes Reviewed"
       }
     ],
     "menus": {
       "commandPalette": [
-        { "command": "pairs.reindex", "when": "workspaceFolderCount > 0" },
-        { "command": "pairs.rebuildIndex", "when": "workspaceFolderCount > 0" },
-        { "command": "pairs.findSymbol", "when": "workspaceFolderCount > 0" },
-        { "command": "pairs.moduleMap", "when": "workspaceFolderCount > 0" },
-        { "command": "pairs.showRelations", "when": "workspaceFolderCount > 0" },
-        { "command": "pairs.showMenu", "when": "workspaceFolderCount > 0" }
+        {
+          "command": "pairs.reindex",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.rebuildIndex",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.findSymbol",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.moduleMap",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.showRelations",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.showMenu",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.clearActivity",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.openLiveView",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.startRecording",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.stopRecording",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.replayRecording",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.saveRecentChanges",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.deleteRecordings",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.exportDiagram",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.markReviewed",
+          "when": "workspaceFolderCount > 0"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pairs.openLiveView",
+          "when": "view == pairs.activity",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pairs.clearActivity",
+          "when": "view == pairs.activity",
+          "group": "navigation@2"
+        }
       ]
     },
     "viewsContainers": {
@@ -114,12 +218,70 @@
           "contextualTitle": "PAiRS Relations",
           "icon": "assets/relations.svg",
           "when": "config.pairs.relations.enabled"
+        },
+        {
+          "id": "pairs.activity",
+          "name": "Live Changes",
+          "contextualTitle": "PAiRS Live Changes",
+          "icon": "assets/relations.svg"
         }
       ]
     },
     "configuration": {
       "title": "PAiRS",
       "properties": {
+        "pairs.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show how many callers and subtypes each function and type has, above its declaration. Counts verified references only."
+        },
+        "pairs.liveView.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Track what saved files change in the structure of the code, for the Live Changes list and panel. Reload the window after turning it on."
+        },
+        "pairs.liveView.record": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Record changes to .pairs/recordings for later replay. Recordings hold file paths, names, signatures and first comment sentences, but no function bodies."
+        },
+        "pairs.liveView.bufferScenes": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "How many recent changes are kept in memory for replay in the Live Changes panel."
+        },
+        "pairs.liveView.maxRecordingMB": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "description": "Total size of recordings per workspace folder; the oldest are deleted first."
+        },
+        "pairs.liveView.speed": {
+          "type": "number",
+          "default": 1,
+          "enum": [
+            0.5,
+            1,
+            2,
+            4
+          ],
+          "description": "Playback speed of the Live Changes panel."
+        },
+        "pairs.liveView.worktrees": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also watch the repository's other git worktrees (trusted workspaces only), from the first time the Live Changes panel is opened. Each one costs a file watcher and an index under .pairs/worktrees."
+        },
+        "pairs.liveView.maxWorktrees": {
+          "type": "integer",
+          "default": 4,
+          "minimum": 0,
+          "maximum": 20,
+          "description": "At most this many other worktrees are watched at once."
+        },
         "pairs.disabledTools": {
           "type": "array",
           "items": {
@@ -131,6 +293,7 @@
               "impact",
               "diff_impact",
               "hierarchy",
+              "class_diagram",
               "who_calls",
               "file_deps",
               "module_map",
@@ -488,6 +651,46 @@
         }
       },
       {
+        "name": "pairs_class_diagram",
+        "displayName": "PAiRS: class diagram (Mermaid)",
+        "toolReferenceName": "pairsClassDiagram",
+        "modelDescription": "Mermaid classDiagram of types: members, inheritance, realization, composition/aggregation/association from field types. Give `name` (a type and its neighbours) and/or `path`.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Centre on this type (bare or qualified name)."
+            },
+            "path": {
+              "type": "string",
+              "description": "Only types in this directory or file."
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "Hops from `name`."
+            },
+            "includeFuzzy": {
+              "type": "boolean",
+              "description": "Include name-match (unverified) edges."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "Max types."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Workspace folder name when several are open; default first."
+            }
+          }
+        }
+      },
+      {
         "name": "pairs_who_calls",
         "displayName": "PAiRS: call graph (callers/callees)",
         "toolReferenceName": "pairsWhoCalls",
@@ -806,6 +1009,8 @@
     "lint": "eslint src",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:vscode": "npm run build && vscode-test",
+    "record-demo": "npm run build && node scripts/record-demo.mjs",
     "check": "npm run typecheck && npm run lint && npm test",
     "vscode:prepublish": "npm run build",
     "package": "vsce package --no-dependencies --baseContentUrl https://github.com/thalesomilas/PAiRS/blob/main --baseImagesUrl https://github.com/thalesomilas/PAiRS/raw/main",
@@ -816,6 +1021,8 @@
   "devDependencies": {
     "@types/node": "^22.20.1",
     "@types/vscode": "^1.101.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",

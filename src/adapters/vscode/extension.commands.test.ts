@@ -168,6 +168,8 @@ describe('PAiRS: Show Menu', () => {
       'Find symbol',
       'Show module map',
       'Show Relations window',
+      'Open Live Changes',
+      'Export diagram',
       'Show log',
     ]);
     expect(vscode.commands.executeCommand).not.toHaveBeenCalled();

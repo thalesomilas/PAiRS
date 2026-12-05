@@ -136,6 +136,23 @@ describe('resolveOneRef ladder', () => {
     expect(await confidenceOf('m2.rs', { ...call('seekAll', null), methodCall: true })).toBe('fuzzy');
   });
 
+  // `seen.add()` once confirmed onto a function nested in another file's
+  // function, and a rename of that function rewrote the Set call.
+  it('caps a method call at fuzzy when its unique candidate is local to a function', async () => {
+    await store.applyExtraction(extraction('lib/gather.ts', [sym('gather', 'gather', 'function'), { ...sym('stash', 'gather.stash', 'function'), parentIndex: 1 }]));
+    expect(await confidenceOf('m3.ts', { ...call('stash', null), methodCall: true })).toBe('fuzzy');
+  });
+
+  it('caps a method call at fuzzy when built-in objects answer to the same name', async () => {
+    await store.applyExtraction(extraction('lib/places.ts', [sym('Places', 'Places', 'class'), { ...sym('set', 'Places.set', 'method'), parentIndex: 1 }]));
+    expect(await confidenceOf('m4.ts', { ...call('set', null), methodCall: true })).toBe('fuzzy');
+  });
+
+  it('draws no edge at all from a built-in member name to a function local', async () => {
+    await store.applyExtraction(extraction('lib/pile.ts', [sym('pile', 'pile', 'function'), { ...sym('push', 'pile.push', 'function'), parentIndex: 1 }]));
+    expect(await confidenceOf('m5.ts', { ...call('push', null), methodCall: true })).toBe('unresolved');
+  });
+
   // Edge.test = "the reference site is test code": a Rust test region OR any
   // test file — inline-resolved and parked-then-resolved refs alike.
   it('flags edges written in a test file as test edges', async () => {

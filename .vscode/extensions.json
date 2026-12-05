@@ -1,1 +1,1 @@
-{ "recommendations": ["dbaeumer.vscode-eslint", "vitest.explorer"] }
+{ "recommendations": ["dbaeumer.vscode-eslint", "vitest.explorer", "ms-vscode.extension-test-runner"] }

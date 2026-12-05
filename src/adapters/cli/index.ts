@@ -19,6 +19,7 @@ import { collectDiffHunks } from '../../platform/gitDiff';
 import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
 import {
   jsonAnalyze,
+  jsonClassDiagram,
   jsonContextPack,
   jsonDiffImpact,
   jsonFileDeps,
@@ -42,7 +43,8 @@ async function renderToolJson(
   store: SqliteCodeStore,
   root: string,
   toolName: CodeToolName,
-  data: unknown
+  data: unknown,
+  readSource: (rel: string) => string | null
 ): Promise<unknown> {
   switch (toolName) {
     case 'find_symbol':
@@ -57,6 +59,8 @@ async function renderToolJson(
       return jsonDiffImpact(store, (src) => collectDiffHunks(root, src), data as CodeToolInput<'diff_impact'>);
     case 'hierarchy':
       return jsonHierarchy(store, data as CodeToolInput<'hierarchy'>);
+    case 'class_diagram':
+      return jsonClassDiagram(store, data as CodeToolInput<'class_diagram'>, readSource);
     case 'who_calls':
       return jsonWhoCalls(store, data as CodeToolInput<'who_calls'>);
     case 'file_deps':
@@ -73,8 +77,6 @@ async function renderToolJson(
       return jsonContextPack(store, data as CodeToolInput<'context_pack'>);
   }
 }
-
-/** Commands that only ever read the graph — safe to serve from a snapshot copy. */
 
 async function main(): Promise<void> {
   // Global flags (--root, --no-refresh) are stripped before dispatch; root
@@ -170,7 +172,7 @@ async function main(): Promise<void> {
     if (toolName !== undefined) {
       const parsed = codeToolSchemas[toolName].input.parse(toolRaw);
       if (wantJson) {
-        const data = await renderToolJson(store, root, toolName, parsed);
+        const data = await renderToolJson(store, root, toolName, parsed, readSource);
         process.stdout.write(`${stringify(data)}\n`);
       } else {
         const out = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed);
@@ -227,7 +229,7 @@ async function main(): Promise<void> {
         const absTarget = path.join(root, target);
         try {
           const st = await fs.stat(absTarget);
-          if (st.size > MAX_READ_BYTES) {
+          if (st.size > MAX_READ_BYTES && startLine === undefined) {
             process.stderr.write(
               `${target} is ${st.size} bytes, over the ${MAX_READ_BYTES}-byte read limit. Use startLine/endLine to read a slice.\n`
             );

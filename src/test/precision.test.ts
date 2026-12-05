@@ -35,7 +35,11 @@ const QUERIES_DIR = path.join(__dirname, '..', 'core', 'indexer', 'queries');
 // after Step 2.1 (unique-name method calls resolve) and Step 2.3 (TS
 // declared-receiver-type resolution): fuzzyRate 0.28, unresolvedRatio 0.62.
 // Prior baseline (before this session's resolver work): fuzzyRate 0.4934.
-const MAX_FUZZY_RATE = 0.28;
+//
+// 2026-12-05: raised from 0.28. Calls such as `map.get()` had been counted as
+// `resolved` onto the one workspace method of that name (SqliteCodeStore.get
+// alone drew ~270); built-in member names on unknown receivers are now fuzzy.
+const MAX_FUZZY_RATE = 0.325;
 const MAX_UNRESOLVED_RATIO = 0.62;
 
 describe('precision ratchet', () => {

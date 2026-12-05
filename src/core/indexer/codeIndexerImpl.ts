@@ -133,7 +133,7 @@ export class IndexerImpl implements Indexer {
   onFileChanged(path: string): void {
     // v1 CLI has no watcher; VS Code extension (Phase 1) debounces and calls
     // indexFile() directly. This hook exists to satisfy the Indexer contract.
-    void this.indexFile(path);
+    void this.indexFile(path).catch((err: unknown) => console.error(`pairs: indexing ${path} failed: ${(err as Error).message}`));
   }
 
   async stats(): Promise<import('./types').IndexStats> {
@@ -159,6 +159,14 @@ export class IndexerImpl implements Indexer {
       this.fileCache = new Map(known.map((f) => [f.path, { mtimeMs: f.mtimeMs, size: f.size, hash: f.hash }]));
     }
     const prior = this.fileCache.get(path);
+    // A file that outgrew the size cap must not keep the rows of its old content.
+    const tooLarge = async (): Promise<FileIndexResult> => {
+      if (prior) {
+        await this.deps.store.removeFile(path);
+        this.fileCache?.delete(path);
+      }
+      return skipped();
+    };
 
     // Stat first: an unchanged file costs one stat, not a full read. Without
     // `statFile` the read below supplies mtime/size and the same check runs
@@ -170,7 +178,7 @@ export class IndexerImpl implements Indexer {
       } catch (err) {
         return failed(err);
       }
-      if (st.size > DEFAULT_MAX_FILE_SIZE_BYTES) return skipped();
+      if (st.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
       if (prior && prior.mtimeMs === st.mtimeMs && prior.size === st.size) return skipped();
     }
 
@@ -180,7 +188,7 @@ export class IndexerImpl implements Indexer {
     } catch (err) {
       return failed(err);
     }
-    if (file.size > DEFAULT_MAX_FILE_SIZE_BYTES) return skipped();
+    if (file.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
     if (prior && prior.mtimeMs === file.mtimeMs && prior.size === file.size) return skipped();
 
     // Hash before parse: mtime moved but content did not (git checkout, a
@@ -194,9 +202,16 @@ export class IndexerImpl implements Indexer {
       return skipped();
     }
 
-    const loaded = await this.deps.parsers.load(lang as CodeLang);
-    const crate = this.deps.crateForPath?.(path) ?? null;
-    const extraction: FileExtraction = this.deps.extractor.extract(loaded, path, file.source, file, crate);
+    // One unparseable file is that file's error, not the whole run's. Store
+    // failures below still propagate.
+    let extraction: FileExtraction;
+    try {
+      const loaded = await this.deps.parsers.load(lang as CodeLang);
+      const crate = this.deps.crateForPath?.(path) ?? null;
+      extraction = this.deps.extractor.extract(loaded, path, file.source, file, crate);
+    } catch (err) {
+      return failed(err);
+    }
 
     if (prior && prior.hash === extraction.hash) {
       await this.deps.store.touchFile(path, file.mtimeMs, file.size);
@@ -224,7 +239,7 @@ export class IndexerImpl implements Indexer {
 
     return {
       declared: fileRecord ? [fileRecord.id] : [],
-      edges: { resolved: resolvedCount, unresolved: extraction.refs.length - resolvedCount },
+      edges: { resolved: resolvedCount, unresolved: Math.max(0, extraction.refs.length - resolvedCount) },
       parseErrors,
       elapsedMs: Date.now() - start,
     };

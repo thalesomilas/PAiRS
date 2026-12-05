@@ -7,6 +7,15 @@
 
 **Derived code-graph index for AI coding agents.**
 
+> **If you cannot catch the speed of AI, then maybe you are looking at the wrong place.**
+> **If you do not see what AI is doing, you are probably using the wrong view.**
+
+An assistant can write code faster than you can read a diff. **Live Changes** shows what happened to the *structure* of the program since you last looked, putting first what may now be broken (who to check, new dependencies between modules), in plain sentences, using no model tokens.
+
+![PAiRS Live Changes beside the editor: a new class is listed as a structural change with nothing needing attention; then a changed signature with an unchanged caller is flagged and played as a diagram with captions](assets/live-changes.gif)
+
+Recorded in a real VS Code window. The typing is a script imitating a coding assistant (no model was involved); everything PAiRS shows is its real output. Open it with **PAiRS: Open Live Changes**; [details](#live-changes-caller-counts-and-diagrams).
+
 PAiRS parses your workspace into a queryable code graph (symbols, calls, imports, type hierarchy). It ships as a VS Code extension and a standalone `pairs` CLI that share the same index, so navigation and refactoring-safety checks all see the same graph.
 
 Supported languages: C, C++, Python, JavaScript, TypeScript, Java, Go, Ruby, Dart, Rust, CSS, HTML, GDScript.
@@ -108,6 +117,15 @@ Each tool can be turned off individually with `pairs.disabledTools` (§5). The r
 
 On activation, PAiRS installs a Claude Code skill (`SKILL.md`) so Claude Code drives the same functionality through the `pairs` CLI. By default it goes to `~/.claude/skills/pairs/` (setting `pairs.skillLocation`: `user` | `workspace` | `off`) and is rewritten only when its content changes, so worktrees stay clean.
 
+### Live Changes, caller counts and diagrams
+
+- **PAiRS: Open Live Changes** shows what has changed in the structure of the code *since you last looked*, as a net result (what was added and removed again does not show). What may now be broken (changed or removed functions that unchanged code still calls, new dependencies between modules, changed inheritance) plays first; other structural changes and details are counted and open on request. **Mark reviewed** starts again. *Every save* plays each change as it happens: new types and functions, new or dropped calls and inheritance, renames, removals and who may be affected; these sentences are also listed in the PAiRS panel.
+- **Git worktrees** of the repository (for example one per agent) are watched too, without adding them to the window: pick one, or see all with each change labelled. This needs a trusted workspace and starts when the panel is first opened (`pairs.liveView.worktrees`, `pairs.liveView.maxWorktrees`).
+- The ranking follows fixed rules, not an understanding of the code: a flipped condition counts as a detail. [How it decides](docs/LIVE_VIEW.md#9-what-to-look-at-net-view-ranking-sources).
+- Recording is **off by default**. Use *PAiRS: Start Recording Changes* (or `pairs.liveView.record`) and *PAiRS: Replay Recording…*. Recordings stay in `.pairs/recordings/`; they hold names, signatures, paths and first comment sentences, but no function bodies.
+- Declarations show how many callers and subtypes they have; click to list them (`pairs.codeLens.enabled`).
+- **PAiRS: Export Diagram** writes a class diagram, call graph or module map as Mermaid.
+
 ## 3. Using the `pairs` CLI
 
 The extension bundles a CLI (`dist/cli.js`) for terminal use, CI pipelines, and Claude Code. If you have the repo/npm package rather than just the `.vsix`, it's exposed as the `pairs` binary. Commands work from any subdirectory or git worktree: the root is the nearest ancestor containing `.pairs/index.db` or `.git` (override with `--root` or `PAIRS_ROOT`). A linked worktree is seeded from the main worktree's index on first use.
@@ -191,6 +209,8 @@ npm run package        # → pairs-<version>.vsix
 npm run install:vscode # build + test + package + code --install-extension, end to end
 npm run link-cli       # optional: put the dev `pairs` on PATH (npm run unlink-cli to remove)
 ```
+
+**Tests inside VS Code.** `npm run test:vscode` downloads VS Code into `.vscode-test/` and runs `test/vscode/` against the built extension, on a temporary workspace and home directory (on a headless Linux machine, prefix it with `xvfb-run -a`). To run them from the **Testing** view, install the recommended *Extension Test Runner* (`ms-vscode.extension-test-runner`) and run `npm run build` first; the unit tests appear there through the Vitest extension. `npm run record-demo` re-records the Live Changes GIF (Linux, needs `Xvfb` and `ffmpeg`).
 
 The first build compiles the GDScript grammar to wasm (no prebuilt exists), which downloads a small toolchain once and caches the result. See [CONTRIBUTING](https://github.com/thalesomilas/PAiRS/blob/main/.github/CONTRIBUTING.md).
 

@@ -31,16 +31,27 @@ const NEW_FILE_RE = /^\+\+\+ (?:b\/)?(.+)$/;
 export function parseUnifiedDiff(text: string): DiffHunk[] {
   const hunks: DiffHunk[] = [];
   let path: string | null = null;
+  // In real git output file headers sit between `diff --git` and the first
+  // hunk; an added line starting "++ " renders as "+++ " and must not count.
+  let fromGit = false;
+  let inHeader = true;
   for (const line of text.split('\n')) {
-    const f = NEW_FILE_RE.exec(line);
+    if (line.startsWith('diff --git ')) {
+      fromGit = true;
+      inHeader = true;
+      path = null;
+      continue;
+    }
+    const f = !fromGit || inHeader ? NEW_FILE_RE.exec(line) : null;
     if (f) {
       const p = f[1]!.trim();
       path = p === '/dev/null' ? null : p;
       continue;
     }
-    if (path === null) continue;
     const h = HUNK_RE.exec(line);
     if (!h) continue;
+    inHeader = false;
+    if (path === null) continue;
     const start = Number(h[1]);
     // `+c,0` marks a pure deletion: no line exists at `c` in the new file, and
     // the edit sits between c and c+1. Attribute it to line c so it still
@@ -65,9 +76,15 @@ export interface DiffSource {
  * not diff them; `--intent-to-add` them first if they should count.
  */
 export async function collectDiffHunks(cwd: string, src: DiffSource = {}): Promise<DiffHunk[]> {
-  const args = ['diff', '--unified=0', '--no-color', '--no-ext-diff'];
+  // A revision starting with "-" would be read by git as an option (`--output=`).
+  if (src.rev?.startsWith('-')) throw new Error(`Invalid revision "${src.rev}": it must not start with "-".`);
+  // Prefixes and quoting are pinned against user config (diff.noprefix,
+  // core.quotepath); --relative keeps paths relative to `cwd` when the
+  // workspace is a subdirectory of the repository.
+  const args = ['-c', 'core.quotepath=false', 'diff', '--unified=0', '--no-color', '--no-ext-diff', '--relative', '--src-prefix=a/', '--dst-prefix=b/'];
   if (src.rev) args.push(src.rev);
   else if (src.staged) args.push('--staged');
+  args.push('--');
   // maxBuffer: a large refactor's diff can exceed node's 1 MB default and
   // would otherwise fail with an opaque ENOBUFS.
   const { stdout } = await run('git', args, { cwd, maxBuffer: 64 * 1024 * 1024 });

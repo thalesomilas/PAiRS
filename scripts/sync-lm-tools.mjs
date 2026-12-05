@@ -24,6 +24,7 @@ const DISPLAY = {
   impact: { name: 'pairs_impact', displayName: 'PAiRS: change impact (blast radius)', toolReferenceName: 'pairsImpact' },
   diff_impact: { name: 'pairs_diff_impact', displayName: 'PAiRS: impact of the current diff', toolReferenceName: 'pairsDiffImpact' },
   hierarchy: { name: 'pairs_hierarchy', displayName: 'PAiRS: inheritance hierarchy', toolReferenceName: 'pairsHierarchy' },
+  class_diagram: { name: 'pairs_class_diagram', displayName: 'PAiRS: class diagram (Mermaid)', toolReferenceName: 'pairsClassDiagram' },
   who_calls: { name: 'pairs_who_calls', displayName: 'PAiRS: call graph (callers/callees)', toolReferenceName: 'pairsWhoCalls' },
   file_deps: { name: 'pairs_file_deps', displayName: 'PAiRS: file dependencies', toolReferenceName: 'pairsFileDeps' },
   module_map: { name: 'pairs_module_map', displayName: 'PAiRS: module map (subsystems)', toolReferenceName: 'pairsModuleMap' },
