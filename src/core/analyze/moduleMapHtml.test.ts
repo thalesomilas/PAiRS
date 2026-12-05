@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { moduleMapHtml } from './moduleMapHtml';
 import { moduleMapFromEdges } from './moduleMap';
 import type { ModuleMap } from './moduleMap';
+import type { Atlas } from './atlas';
 
 /** Build through moduleMapFromEdges so the fixture can't drift from the real shape. */
 function mapOf(modules: string[], edges: Array<[string, string, number]>): ModuleMap {
@@ -12,6 +13,19 @@ function mapOf(modules: string[], edges: Array<[string, string, number]>): Modul
 }
 
 describe('moduleMapHtml', () => {
+  it('adds a colour-by overlay and module card data from the project map, escaped', () => {
+    const map = mapOf(['src/a', 'src/b'], [['src/a', 'src/b', 3]]);
+    const row = { module: 'src/a', layer: 0, files: 2, symbols: 9, fanIn: 0, fanOut: 1, inCycle: false, publicSurface: 3, externalDeps: { count: 0, top: [] }, testRatio: 0.5, churn: { commits: 4, lines: 80 }, hotspots: [], antiPatterns: null, risk: 42, why: '</script><b>x' };
+    const a: Atlas = { rows: [row], totalModules: 2, cycles: [], layerViolations: [], totals: { modules: 2, files: 2, symbols: 9, commits: 4, lines: 80, hasChurn: true } };
+    const html = moduleMapHtml(map, 'n', a);
+    expect(html).toContain('<select id="colorBy">');
+    expect(html).toContain('churn (90 days)');
+    expect(html).not.toContain('anti-patterns</option>');
+    expect(html).toContain('\\u003c/script>\\u003cb>x');
+    expect(html.match(/<\/script>/g)!.length).toBe(2);
+    expect(moduleMapHtml(map, 'n')).not.toContain('id="colorBy"');
+  });
+
   it('renders modules, edges, and marks drift', () => {
     // Two tightly-coupled pairs joined by one weak edge: Louvain finds two
     // subsystems, so the bridge is drift and the pair edges are ordinary deps.

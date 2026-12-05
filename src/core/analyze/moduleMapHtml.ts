@@ -16,6 +16,7 @@
  * asks the extension to reveal a module, it never mutates the index.
  */
 
+import type { Atlas } from './atlas';
 import { randomBytes } from 'node:crypto';
 import type { ModuleMap, ModuleMetric } from './moduleMap';
 
@@ -275,6 +276,8 @@ function renderStats(map: ModuleMap): string {
 }
 
 const STYLE = `
+  #card { position: fixed; right: 12px; bottom: 12px; max-width: 420px; padding: 8px 12px; background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--vscode-panel-border, #444); border-radius: 6px; font-size: 12px; line-height: 1.5; }
+  #card[hidden] { display: none; }
   body { font-family: var(--vscode-font-family, sans-serif); color: var(--vscode-foreground, #ccc); background: var(--vscode-editor-background, #1e1e1e); margin: 0; padding: 12px; overflow: hidden; }
   h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
   .stats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -400,6 +403,51 @@ const SCRIPT = String.raw`
   search.addEventListener('input', apply);
   show.addEventListener('change', apply);
 
+  var atlasEl = document.getElementById('atlas');
+  var atlas = atlasEl ? JSON.parse(atlasEl.textContent) : null;
+  var colorBy = document.getElementById('colorBy');
+  var card = document.getElementById('card');
+  function heat(v) { return 'hsl(' + Math.round(120 - 120 * Math.max(0, Math.min(1, v))) + ', 70%, 48%)'; }
+  function metric(r, by) {
+    if (!r) return null;
+    if (by === 'risk') return r.risk / 100;
+    if (by === 'tests') return r.tests === null ? null : 1 - r.tests;
+    if (by === 'churn') return r.churn ? r.churn.lines : null;
+    if (by === 'anti') return r.anti ? r.anti.count : 0;
+    return null;
+  }
+  function recolor() {
+    if (!atlas || !colorBy) return;
+    var by = colorBy.value, max = 0;
+    if (by === 'churn' || by === 'anti') rows.forEach(function (g) { var v = metric(atlas.rows[g.getAttribute('data-module')], by); if (v > max) max = v; });
+    rows.forEach(function (g) {
+      var accent = g.querySelector('.accent'), box = g.querySelector('rect.mod');
+      if (!accent.getAttribute('data-c')) accent.setAttribute('data-c', accent.getAttribute('fill'));
+      var v = by === 'cluster' ? null : metric(atlas.rows[g.getAttribute('data-module')], by);
+      if (v !== null && (by === 'churn' || by === 'anti')) v = max ? v / max : 0;
+      accent.setAttribute('fill', by === 'cluster' ? accent.getAttribute('data-c') : v === null ? 'gray' : heat(v));
+      accent.setAttribute('width', by === 'cluster' ? '4' : '8');
+      box.style.stroke = by === 'cluster' || v === null ? '' : heat(v);
+    });
+  }
+  if (colorBy) colorBy.addEventListener('change', recolor);
+  function pct(x) { return Math.round(x * 100) + '%'; }
+  function showCard(mod) {
+    if (!card) return;
+    var r = atlas && atlas.rows[mod];
+    if (!mod || !r) { card.hidden = true; return; }
+    card.textContent = '';
+    function line(t, b) { var d = document.createElement('div'); if (b) { var s = document.createElement('b'); s.textContent = b; d.appendChild(s); } d.appendChild(document.createTextNode(t)); card.appendChild(d); }
+    line(' risk ' + r.risk + (r.why ? ' — ' + r.why : ''), mod);
+    line(r.files + ' files, ' + r.symbols + ' symbols, ' + r.surface + ' exported');
+    if (r.tests !== null) line(pct(r.tests) + ' of exported functions have a test caller');
+    if (r.churn) line(r.churn.commits + ' file-commits, ' + r.churn.lines + ' lines changed in 90 days');
+    if (r.hot.length) line(' ' + r.hot.join(', '), 'hotspots:');
+    if (r.anti && r.anti.count) line(' ' + r.anti.count + (r.anti.top.length ? ' (' + r.anti.top.join('; ') + ')' : ''), 'anti-patterns:');
+    if (r.ext.count) line(' ' + r.ext.count + (r.ext.top.length ? ' (' + r.ext.top.join(', ') + ')' : ''), 'external names:');
+    card.hidden = false;
+  }
+
   rows.forEach(function (g) {
     var mod = g.getAttribute('data-module');
     g.addEventListener('mouseenter', function () { if (!pinned) focus(mod); });
@@ -408,6 +456,7 @@ const SCRIPT = String.raw`
       e.stopPropagation();
       pinned = pinned === mod ? null : mod;
       if (pinned) focus(mod); else unfocus();
+      showCard(pinned);
     });
     g.addEventListener('dblclick', function () { reveal(mod); });
     g.addEventListener('focus', function () { if (!pinned) focus(mod); });
@@ -494,7 +543,42 @@ const SCRIPT = String.raw`
  * `nonce` ties the single inline script to the page's CSP (script-src 'nonce-…');
  * omitted → a fresh random one per render.
  */
-export function moduleMapHtml(map: ModuleMap, nonce?: string): string {
+/** Per-module project-map facts for the "colour by" overlay and the module card. */
+function atlasJson(a: Atlas | undefined): string {
+  if (!a) return '';
+  const rows: Record<string, unknown> = {};
+  for (const r of a.rows) {
+    rows[r.module] = {
+      risk: r.risk,
+      why: r.why,
+      churn: r.churn,
+      tests: r.testRatio,
+      anti: r.antiPatterns,
+      surface: r.publicSurface,
+      ext: r.externalDeps,
+      files: r.files,
+      symbols: r.symbols,
+      hot: r.hotspots.map((h) => h.file),
+    };
+  }
+  // Data, never executed (type is not JavaScript); `<` escaped so it cannot close the tag.
+  return `<script type="application/json" id="atlas">${JSON.stringify({ rows, hasChurn: a.totals.hasChurn }).replace(/</g, '\\u003c')}</script>`;
+}
+
+function colorByControl(a: Atlas | undefined): string {
+  if (!a) return '';
+  const anti = a.rows.some((r) => r.antiPatterns);
+  return `<label for="colorBy">colour by</label>
+    <select id="colorBy">
+      <option value="cluster">subsystem</option>
+      <option value="risk">risk</option>
+      ${a.totals.hasChurn ? '<option value="churn">churn (90 days)</option>' : ''}
+      <option value="tests">untested share</option>
+      ${anti ? '<option value="anti">anti-patterns</option>' : ''}
+    </select>`;
+}
+
+export function moduleMapHtml(map: ModuleMap, nonce?: string, atlasData?: Atlas): string {
   const l = layout(map);
   const maxWeight = Math.max(1, ...map.edges.map((e) => e.weight));
   const n = nonce ?? randomBytes(16).toString('base64');
@@ -515,6 +599,7 @@ export function moduleMapHtml(map: ModuleMap, nonce?: string): string {
     <label for="minWeight">min weight</label>
     <input id="minWeight" type="range" min="1" max="${maxWeight}" value="1" step="1"/>
     <span id="minWeightVal">1</span>
+    ${colorByControl(atlasData)}
     <button id="zoomOut" title="zoom out">−</button>
     <button id="zoomIn" title="zoom in">+</button>
     <button id="reset">reset view</button>
@@ -534,6 +619,8 @@ ${renderEdges(map, l)}
 ${renderNodes(l)}
     </g>
   </svg>
+<div id="card" hidden></div>
+${atlasJson(atlasData)}
 <script nonce="${n}">${SCRIPT}</script>
 </body></html>`;
 }

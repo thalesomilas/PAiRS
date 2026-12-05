@@ -15,6 +15,8 @@
  * chat participant, no embeddings — code graph only.
  */
 
+import { atlas } from '../../core/analyze/atlas';
+import { fileChurn } from '../../platform/gitChurn';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -506,9 +508,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // extension to reveal a module (Enter or double-click on a node), it
       // never mutates the graph.
       const map = await moduleMap(ws.store);
+      // Project-map overlay (risk, churn, tests); a failure only loses the overlay.
+      const overlay = await atlas(ws.store, { churn: () => fileChurn(ws.root), limit: Number.MAX_SAFE_INTEGER }).catch(() => undefined);
       const existing = moduleMapPanels.get(ws.name);
       if (existing) {
-        existing.webview.html = moduleMapHtml(map);
+        existing.webview.html = moduleMapHtml(map, undefined, overlay);
         existing.reveal();
         return;
       }
@@ -517,7 +521,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       panel.onDidDispose(() => {
         if (moduleMapPanels.get(ws.name) === panel) moduleMapPanels.delete(ws.name);
       });
-      panel.webview.html = moduleMapHtml(map);
+      panel.webview.html = moduleMapHtml(map, undefined, overlay);
       panel.webview.onDidReceiveMessage(async (msg: { type?: string; module?: string }) => {
         if (msg?.type !== 'reveal' || !msg.module) return;
         const abs = path.resolve(ws.root, msg.module);
