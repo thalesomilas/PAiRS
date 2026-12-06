@@ -35,7 +35,6 @@ export interface ChurnOptions {
 }
 
 export type ChurnMap = Map<string, FileChurn>;
-export type ChurnFn = (opts?: ChurnOptions) => Promise<ChurnMap>;
 
 const COMMIT_MARK = '\u0001';
 

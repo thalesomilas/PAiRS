@@ -16,7 +16,7 @@
 import { Language, Parser, Query } from 'web-tree-sitter';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { LoadedLanguage, ParserRegistry, ParserRegistryFactory } from './parserRegistry';
+import type { LoadedLanguage, ParserRegistry } from './parserRegistry';
 import type { CodeLang } from './types';
 
 // TypeScript and TSX share the same tree-sitter grammar file family but ship

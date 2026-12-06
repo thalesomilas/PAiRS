@@ -22,8 +22,6 @@
  */
 export type CodeLang = 'c' | 'cpp' | 'python' | 'javascript' | 'typescript' | 'java' | 'go' | 'ruby' | 'dart' | 'rust' | 'css' | 'html' | 'gdscript';
 
-export const CODE_LANGS: readonly CodeLang[] = ['c', 'cpp', 'python', 'javascript', 'typescript', 'java', 'go', 'ruby', 'dart', 'rust', 'css', 'html', 'gdscript'];
-
 /** v1 exit criteria (precision bench, golden corpus) cover Rust only. */
 export const V1_VALIDATED_LANGS: readonly CodeLang[] = ['rust'];
 

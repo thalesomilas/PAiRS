@@ -54,11 +54,11 @@ export class IndexerImpl implements Indexer {
     return next;
   }
 
-  async fullIndex(root: string): Promise<IndexReport> {
-    return this.serialize(() => this.fullIndexInner(root));
+  async fullIndex(_root: string): Promise<IndexReport> {
+    return this.serialize(() => this.fullIndexInner());
   }
 
-  private async fullIndexInner(root: string): Promise<IndexReport> {
+  private async fullIndexInner(): Promise<IndexReport> {
     const start = Date.now();
     await this.deps.parsers.init();
 

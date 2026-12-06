@@ -43,11 +43,10 @@ import type {
   SymbolRecord,
 } from '../../core/indexer/types';
 import { ENTRY_POINT_NAMES, globToRegExp, importsTestFramework, isTestPath, TEST_PATH_REGEX } from '../../core/indexer/types';
-import type { CodeStore, CodeStoreFactory } from './codeStore';
+import type { CodeStore } from './codeStore';
 import { assertReadOnlySql } from './codeStore';
 import { importCandidatePaths, isExternalSpecifier } from './importPath';
 import { bareName, baseOf, maxTypoDistance, rankClosestPaths, rankNameSuggestions } from './nameSuggest';
-import { nodeSqlDriver } from './sqliteDriver';
 import type { SqlConnectionLike, SqlDriver, SqlStatement } from './sqliteDriver';
 import { isBuiltinMember } from './builtinMembers';
 import { ALL_TABLES, REFERENCE_EDGE_KINDS, SCHEMA_DDL, SCHEMA_INDEXES, SCHEMA_VERSION } from './sqlSchema';
@@ -1624,21 +1623,6 @@ export class SqliteCodeStore implements CodeStore {
   private static readonly DEAD_CODE_UNPROVABLE_KINDS: ReadonlySet<SymbolKind> = new Set(['field']);
 
   /**
-   * Same "unprovable, not proven dead" reasoning as DEAD_CODE_UNPROVABLE_KINDS,
-   * but keyed on name rather than kind: a `constructor` is a `method` (no
-   * distinct SymbolKind), yet `new X(...)` never emits a CALLS/reference edge
-   * to it either — verified on this repo: every constructor's only incoming
-   * edges are the structural DECLARES/OWNS pair, never a reference kind, even
-   * for constructors called from real, indexed `new X(...)` sites (e.g.
-   * IndexerImpl, ParserRegistryImpl, WatchQueue, SqliteCodeStore all had zero
-   * reference edges to their constructor despite being constructed in
-   * adapters/cli and adapters/vscode).
-   */
-  private static isUnprovableByName(rec: SymbolRecord): boolean {
-    return rec.kind === 'method' && rec.name === 'constructor';
-  }
-
-  /**
    * Symbol kinds that CAN sometimes be proven referenced (unlike
    * DEAD_CODE_UNPROVABLE_KINDS) but only through an edge kind that covers
    * part of their real usage — so a survivor here is unproven, not proven
@@ -1992,7 +1976,3 @@ function tarjanScc(adj: Map<string, Set<string>>): string[][] {
   }
   return out;
 }
-
-export const sqliteCodeStoreFactory: CodeStoreFactory = {
-  open: (dbPath: string) => SqliteCodeStore.open(dbPath, nodeSqlDriver),
-};

@@ -269,9 +269,3 @@ export interface CodeStore {
   compact(): Promise<void>;
   dispose(): void;
 }
-
-/** Factory — the only place that knows storage-engine specifics. */
-export interface CodeStoreFactory {
-  /** @param dbPath absolute path to `.pairs/index.db` */
-  open(dbPath: string): Promise<CodeStore>;
-}

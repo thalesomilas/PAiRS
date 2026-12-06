@@ -172,9 +172,3 @@ export function importCandidatePaths(fromPath: string, specifier: string): strin
 
   return [...new Set(out)];
 }
-
-/** True when the specifier points inside the workspace, so a miss is worth retrying later. */
-function isWorkspaceRelative(specifier: string): boolean {
-  const spec = specifier.trim().replace(/^["'<]+/, '').replace(/[">']+$/, '');
-  return spec.startsWith('.') || spec.startsWith('/');
-}

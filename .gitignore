@@ -6,7 +6,6 @@ dist/
 build/
 out/
 *.vsix
-*.mcpb
 *.tgz
 
 # TypeScript / test output

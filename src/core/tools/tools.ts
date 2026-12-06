@@ -215,4 +215,3 @@ export const AGENT_TOOL_NAMES: readonly CodeToolName[] = (Object.keys(codeToolSc
   (n) => codeToolSchemas[n].agent
 );
 export type CodeToolInput<T extends CodeToolName> = z.infer<(typeof codeToolSchemas)[T]['input']>;
-export type CodeToolArgs<T extends CodeToolName> = z.input<(typeof codeToolSchemas)[T]['input']>;

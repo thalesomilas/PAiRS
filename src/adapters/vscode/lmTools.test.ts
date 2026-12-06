@@ -83,7 +83,7 @@ describe('Copilot / Language Model Tools integration', () => {
 
   it('leaves out tools listed in pairs.disabledTools', () => {
     vi.mocked(vscode.lm.registerTool).mockClear();
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({ get: (_k: string, d: unknown) => ['module_map', 'rename_symbol'] } as never);
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({ get: (_k: string) => ['module_map', 'rename_symbol'] } as never);
     const ws = { root, name: 'fixture', store, indexer: {}, parsers: {}, filter: {}, pairsDir: root } as any;
     registerLmTools([ws]);
     const names = vi.mocked(vscode.lm.registerTool).mock.calls.map(([n]) => n);

@@ -183,7 +183,6 @@ async function loadModel(store: CodeStore, includeFuzzy: boolean): Promise<Model
 // -- Helpers -----------------------------------------------------------------------------
 
 const lines = (s: SymbolRecord): number => Math.max(1, s.endLine - s.startLine + 1);
-const pct = (value: number, threshold: number): number => Math.round((value / Math.max(threshold, 1e-9)) * 100);
 const LIKELY_DAMP = 0.7;
 
 /** Parameter count from the leading `(…)` of a signature (top-level commas; self/cls/this skipped). */
@@ -492,7 +491,7 @@ export async function typeAntiPatterns(store: CodeStore, seed: SymbolRecord, opt
   // A cycle is reported on one member; show it on every member.
   const cyc = new Set(found.map((f) => f.kind));
   if (!cyc.has('type_cycle') && CONCRETE_TYPES.has(seed.kind)) {
-    detect(m, t, new Set<AntiPatternKind>(['type_cycle']), () => true, (k, l, s, r, e) => {
+    detect(m, t, new Set<AntiPatternKind>(['type_cycle']), () => true, (k, l, _s, r, e) => {
       if (e.includes(seed.name)) emit(k, l, seed, r, e);
     });
   }

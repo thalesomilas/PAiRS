@@ -12,7 +12,6 @@ import * as fs from 'node:fs/promises';
 // not a Promise, so the preview reader cannot use the promises API above.
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
-import type { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
 import { commandList, parseToolArgs, resolveTool, toolHelp, wantsHelp } from './args';
 import { bootstrapCli, parseGlobalFlags, runIndexCommand, runWatchCommand } from './context';
 import { runPreToolUseHook } from './hook';
