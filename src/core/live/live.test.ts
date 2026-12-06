@@ -87,4 +87,11 @@ describe('player page', () => {
     expect(() => new vm.Script(script)).not.toThrow();
     expect(script).not.toContain('innerHTML');
   });
+
+  it('has a keyboard-accessible splitter between the list and the diagram', () => {
+    const html = playerHtml('abc', 'vscode-resource:');
+    expect(html).toMatch(/<div id="split" role="separator" aria-orientation="horizontal"[^>]*tabindex="0"/);
+    expect(html.indexOf('id="summary"')).toBeLessThan(html.indexOf('id="split"'));
+    expect(html.indexOf('id="split"')).toBeLessThan(html.indexOf('<main>'));
+  });
 });

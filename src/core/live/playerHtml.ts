@@ -43,7 +43,11 @@ select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-back
 #summary .mod em { color: #b45309; font-style: normal; font-weight: 700; }
 #scope { max-width: 220px; }
 #summary .note { color: var(--muted); font-style: italic; padding-top: 3px; }
-main { flex: 1; position: relative; min-height: 0; }
+#split { flex: none; height: 5px; margin: -3px 0 -2px; position: relative; z-index: 2; cursor: row-resize; touch-action: none; background: transparent; }
+#split:hover, #split.drag, #split:focus-visible { background: var(--vscode-sash-hoverBorder, var(--brand)); }
+#split:focus-visible { outline: none; }
+#summary[hidden] + #split { display: none; }
+main { flex: 1; position: relative; min-height: 60px; }
 svg { width: 100%; height: 100%; display: block; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
 #caption { flex: none; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
@@ -533,6 +537,38 @@ const SCRIPT = `
       $('waiting').textContent = m.waiting ? m.waiting + ' new live changes waiting' : '';
     }
   });
+  (function () {
+    var split = $('split'), sum = $('summary'), MIN = 60, STEP = 20, saved = vscode.getState() || {};
+    function room() { return sum.getBoundingClientRect().height + $('stage').parentNode.getBoundingClientRect().height - MIN; }
+    function set(h, keep) {
+      if (h == null) { sum.style.height = ''; sum.style.maxHeight = ''; } else {
+        h = Math.round(Math.max(MIN, Math.min(h, room())));
+        sum.style.height = h + 'px'; sum.style.maxHeight = 'none';
+        split.setAttribute('aria-valuenow', String(h));
+      }
+      if (!keep) { saved.summaryH = h; vscode.setState(saved); }
+    }
+    if (typeof saved.summaryH === 'number') set(saved.summaryH, true);
+    split.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      var y0 = e.clientY, h0 = sum.getBoundingClientRect().height;
+      split.setPointerCapture(e.pointerId); split.classList.add('drag'); e.preventDefault();
+      function move(ev) { set(h0 + ev.clientY - y0); }
+      function up(ev) {
+        split.classList.remove('drag');
+        split.removeEventListener('pointermove', move); split.removeEventListener('pointerup', up); split.removeEventListener('pointercancel', up);
+        if (split.hasPointerCapture(ev.pointerId)) split.releasePointerCapture(ev.pointerId);
+      }
+      split.addEventListener('pointermove', move); split.addEventListener('pointerup', up); split.addEventListener('pointercancel', up);
+    });
+    split.addEventListener('dblclick', function () { set(null); });
+    split.addEventListener('keydown', function (e) {
+      var d = e.key === 'ArrowUp' ? -STEP : e.key === 'ArrowDown' ? STEP : 0;
+      if (!d) return;
+      e.preventDefault(); set(sum.getBoundingClientRect().height + d);
+    });
+    window.addEventListener('resize', function () { if (sum.style.height) set(parseFloat(sum.style.height), true); });
+  })();
   show();
   vscode.postMessage({ type: 'ready' });
 })();
@@ -552,6 +588,7 @@ export function playerHtml(nonce: string, cspSource: string): string {
 <body>
 <header class="bar"><span class="brand">✦ PAiRS</span><span id="mode">● Live</span><span id="session" hidden></span><span id="files"></span><span id="waiting"></span><span class="grp"><select id="source" aria-label="Source" hidden></select><select id="scope" aria-label="Folder or module" hidden></select><select id="since" aria-label="Compare with"><option value="reviewed">since I last looked</option><option value="session">since the session started</option><option value="saves">every save</option></select><button class="tb" id="reviewed" title="Start again from here">✓ Mark reviewed</button><button class="tb" id="load">Replay recording…</button><button class="tb" id="rec">● Record</button></span><span class="legend" id="legend"></span></header>
 <section id="summary" aria-label="Changes by importance" hidden></section>
+<div id="split" role="separator" aria-orientation="horizontal" aria-label="Resize the change list and the diagram" aria-valuemin="60" tabindex="0" title="Drag to resize, double-click to reset"></div>
 <main>
   <svg id="stage" viewBox="0 0 700 360" aria-label="Diagram of the change"><g id="edges"></g><g id="boxes"></g></svg>
   <div id="more" hidden></div>
