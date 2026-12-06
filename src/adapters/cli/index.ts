@@ -1,94 +1,30 @@
 #!/usr/bin/env node
 /**
  * pairs CLI — headless entry point (`pairs index`, `pairs query`,
- * `pairs stats`). Wires core/indexer to store/graph exactly
- * as the VS Code extension (Phase 1) and MCP server will, over the same
- * `Indexer`/`CodeStore` interfaces — no vscode import here (R10).
+ * `pairs stats`, the code tools). Wires core/indexer to store/graph exactly
+ * as the VS Code extension does, over the same `Indexer`/`CodeStore`
+ * interfaces — no vscode import here (R10).
  */
 
+import { parseCoverageArgs, renderCoverage, staticCoverage } from '../../core/analyze/coverage';
 import * as fs from 'node:fs/promises';
 // Synchronous counterpart: ExecutorDeps.readSource returns `string | null`,
 // not a Promise, so the preview reader cannot use the promises API above.
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import type { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
-import { commandList, parseToolArgs, toolHelp, wantsHelp } from './args';
+import { commandList, parseToolArgs, resolveTool, toolHelp, wantsHelp } from './args';
 import { bootstrapCli, parseGlobalFlags, runIndexCommand, runWatchCommand } from './context';
 import { runPreToolUseHook } from './hook';
 import { setupClaude } from './setup';
 import { discoverWorkspaceRoot } from '../../platform/workspaceRoot';
 import { createExecutors } from '../../core/tools/executors';
-import { parseCoverageArgs, renderCoverage, staticCoverage } from '../../core/analyze/coverage';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { fileChurn } from '../../platform/gitChurn';
-import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
-import {
-  jsonAnalyze,
-  jsonBrief,
-  jsonClassDiagram,
-  jsonContextPack,
-  jsonDiffImpact,
-  jsonFileDeps,
-  jsonCallPath,
-  jsonClassInfo,
-  jsonFindSymbol,
-  jsonGetSymbol,
-  jsonGrepSymbols,
-  jsonHierarchy,
-  jsonImpact,
-  jsonModuleMap,
-  jsonOutline,
-  jsonRenameSymbol,
-  jsonWhoCalls,
-  renderFilesProse,
-  renderStatsProse,
-} from './json';
+import { codeToolSchemas, type CodeToolName } from '../../core/tools/tools';
+import { renderFilesProse, renderStatsProse } from './prose';
 
 const MAX_READ_BYTES = 1024 * 1024;
-
-/** Dispatches to the per-tool JSON builder in ./json — one shape per tool, built from the same store/analyze calls the prose executors use. */
-async function renderToolJson(
-  store: SqliteCodeStore,
-  root: string,
-  toolName: CodeToolName,
-  data: unknown,
-  readSource: (rel: string) => string | null
-): Promise<unknown> {
-  switch (toolName) {
-    case 'find_symbol':
-      return jsonFindSymbol(store, data as CodeToolInput<'find_symbol'>);
-    case 'get_symbol':
-      return jsonGetSymbol(store, data as CodeToolInput<'get_symbol'>);
-    case 'outline':
-      return jsonOutline(store, data as CodeToolInput<'outline'>);
-    case 'impact':
-      return jsonImpact(store, data as CodeToolInput<'impact'>);
-    case 'diff_impact':
-      return jsonDiffImpact(store, (src) => collectDiffHunks(root, src), data as CodeToolInput<'diff_impact'>);
-    case 'hierarchy':
-      return jsonHierarchy(store, data as CodeToolInput<'hierarchy'>);
-    case 'class_diagram':
-      return jsonClassDiagram(store, data as CodeToolInput<'class_diagram'>, readSource);
-    case 'call_path':
-      return jsonCallPath(store, data as CodeToolInput<'call_path'>);
-    case 'class_info':
-      return jsonClassInfo(store, data as CodeToolInput<'class_info'>, readSource);
-    case 'who_calls':
-      return jsonWhoCalls(store, data as CodeToolInput<'who_calls'>);
-    case 'file_deps':
-      return jsonFileDeps(store, data as CodeToolInput<'file_deps'>);
-    case 'module_map':
-      return jsonModuleMap(store, data as CodeToolInput<'module_map'>);
-    case 'analyze':
-      return jsonAnalyze(store, data as CodeToolInput<'analyze'>, () => fileChurn(root));
-    case 'rename_symbol':
-      return jsonRenameSymbol(store, root, data as CodeToolInput<'rename_symbol'>);
-    case 'grep_symbols':
-      return jsonGrepSymbols(store, data as CodeToolInput<'grep_symbols'>);
-    case 'context_pack':
-      return jsonContextPack(store, data as CodeToolInput<'context_pack'>);
-  }
-}
 
 /** `pairs brief --write`: persists the prose brief to `.pairs/BRIEF.md` alongside the index it was derived from. */
 async function writeBriefFile(root: string, prose: string): Promise<void> {
@@ -108,21 +44,6 @@ async function main(): Promise<void> {
     return;
   }
   const { command, rest } = globals;
-
-  // `pairs mcp` hands off to the separate dist/mcp-server.js bundle instead
-  // of running in this process: the MCP SDK is kept out of the plain CLI
-  // bundle (see esbuild.mjs), and the MCP server manages its own store/watch
-  // lifecycle (adapters/mcp/serverCli.ts). Handled before the bootstrap below,
-  // so this process never opens a store it will not use. --root was already
-  // stripped by parseGlobalFlags, so pass it back through.
-  if (command === "mcp") {
-    const { spawnSync } = await import("node:child_process");
-    const mcpEntry = path.join(__dirname, "mcp-server.js");
-    const mcpArgs = globals.explicitRoot ? ["--root", globals.explicitRoot, ...rest] : rest;
-    const result = spawnSync(process.execPath, [mcpEntry, ...mcpArgs], { stdio: "inherit" });
-    process.exitCode = result.status ?? 1;
-    return;
-  }
 
   // `hook`/`setup` are handled before the store is opened: the hook must
   // stay read-only and silent when `.pairs/index.db` does not exist yet, and
@@ -156,8 +77,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Output mode. Prose is the default (what agents read most reliably, and the
-  // cheapest in tokens); `--json` is compact JSON, `--pretty` indented. `--naked`
+  // Output mode. Code tools answer in prose only (what agents read most
+  // reliably, and the cheapest in tokens); `--json` (compact) / `--pretty`
+  // (indented) apply to the data commands query/stats/coverage/files. `--naked`
   // (the old opt-in for prose) is accepted and ignored. Stripped here, before
   // tool-flag parsing, so they never reach parseToolArgs.
   const takeFlag = (flag: string): boolean => {
@@ -175,12 +97,10 @@ async function main(): Promise<void> {
 
   // Help and argument errors are answered before the workspace is touched, so a
   // typo never triggers an auto-index.
-  const isTool = command !== undefined && (codeToolSchemas as Record<string, unknown>)[command] !== undefined;
-  const toolHelpTarget = (name: string | undefined): name is CodeToolName =>
-    name !== undefined && (codeToolSchemas as Record<string, unknown>)[name] !== undefined;
+  const isTool = resolveTool(command) !== undefined;
   if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
     const target = command === 'help' ? rest[0] : undefined;
-    process.stdout.write(`${toolHelpTarget(target) ? toolHelp(target) : commandList()}\n`);
+    process.stdout.write(`${target !== undefined && resolveTool(target) ? toolHelp(target) : commandList()}\n`);
     if (command === undefined) process.exitCode = 1;
     return;
   }
@@ -188,25 +108,30 @@ async function main(): Promise<void> {
   let toolRaw: Record<string, unknown> = {};
   let writeBrief = false;
   if (isTool) {
-    toolName = command as CodeToolName;
     if (wantsHelp(rest)) {
-      process.stdout.write(`${toolHelp(toolName)}\n`);
+      process.stdout.write(`${toolHelp(command)}\n`);
+      return;
+    }
+    if (wantJson) {
+      process.stderr.write(`${command}: --json/--pretty are not supported for code tools (prose only); use them with query, stats, coverage or files.\n`);
+      process.exitCode = 1;
       return;
     }
     // `brief --write` is a flag of this command, not a brief input field.
-    if (toolName === 'brief') {
+    if (command === 'brief') {
       const idx = rest.indexOf('--write');
       if (idx !== -1) {
         rest.splice(idx, 1);
         writeBrief = true;
       }
     }
-    const parsedArgs = parseToolArgs(toolName, rest);
+    const parsedArgs = parseToolArgs(command, rest);
     if (!parsedArgs.ok) {
       process.stderr.write(`${parsedArgs.error}\n`);
       process.exitCode = 1;
       return;
     }
+    toolName = parsedArgs.tool;
     toolRaw = parsedArgs.raw;
   } else if (!['index', 'query', 'stats', 'coverage', 'watch', 'read', 'files'].includes(command)) {
     process.stderr.write(`Unknown command "${command}".\n${commandList()}\n`);
@@ -223,7 +148,7 @@ async function main(): Promise<void> {
   if (ctx === null) return;
   const { root, store } = ctx;
   /**
-   * Preview reader for find_symbol/get_symbol. Reuses MAX_READ_BYTES so a
+   * Preview reader for find_symbol. Reuses MAX_READ_BYTES so a
    * generated or minified file can't cost megabytes of memory to produce a
    * three-line excerpt. Returns null on any failure — a preview is an
    * optimisation and must never be a reason for the tool itself to fail.
@@ -248,16 +173,9 @@ async function main(): Promise<void> {
   try {
     if (toolName !== undefined) {
       const parsed = codeToolSchemas[toolName].input.parse(toolRaw);
-      // BRIEF.md is always the prose form: it exists to be read by an agent
-      // once per session, not parsed as data (`--json` serves scripts).
       if (writeBrief) await writeBriefFile(root, await (executors.brief as () => Promise<string>)());
-      if (wantJson) {
-        const data = await renderToolJson(store, root, toolName, parsed, readSource);
-        process.stdout.write(`${stringify(data)}\n`);
-      } else {
-        const out = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed);
-        process.stdout.write(`${out}\n`);
-      }
+      const out = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed);
+      process.stdout.write(`${out}\n`);
       return;
     }
     switch (command) {

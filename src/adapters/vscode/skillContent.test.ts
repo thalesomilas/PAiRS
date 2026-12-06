@@ -12,6 +12,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AGENT_TOOL_NAMES } from '../../core/tools/tools';
 import { SKILL_MD } from './skillContent';
 
 const repoRoot = path.join(__dirname, '..', '..', '..');
@@ -26,18 +27,7 @@ describe('claude skill content', () => {
     // A skill that omits a tool is a tool an agent never calls, which is the
     // whole failure mode this file guards: PAiRS only saves tokens if the
     // agent knows the capability exists.
-    for (const tool of [
-      'find_symbol',
-      'get_symbol',
-      'outline',
-      'impact',
-      'hierarchy',
-      'who_calls',
-      'file_deps',
-      'module_map',
-      'analyze',
-      'rename_symbol',
-    ]) {
+    for (const tool of AGENT_TOOL_NAMES) {
       expect(SKILL_MD).toContain(tool);
     }
     // The parameters added alongside this test — omitted from the skill, they

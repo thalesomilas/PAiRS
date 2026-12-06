@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { codeToolSchemas, type CodeToolName } from '../../core/tools/tools';
 import { commandList, parseToolArgs, toolFields, toolHelp, wantsHelp } from './args';
 
-const ok = (tool: CodeToolName, argv: string[]): Record<string, unknown> => {
+const ok = (tool: string, argv: string[]): Record<string, unknown> => {
   const r = parseToolArgs(tool, argv);
   if (!r.ok) throw new Error(r.error);
   return r.raw;
 };
-const err = (tool: CodeToolName, argv: string[]): string => {
+const err = (tool: string, argv: string[]): string => {
   const r = parseToolArgs(tool, argv);
   if (r.ok) throw new Error(`expected error, got ${JSON.stringify(r.raw)}`);
   return r.error;
@@ -41,7 +41,7 @@ describe('parseToolArgs: flags', () => {
     expect(ok('impact', ['X', '--include-tests', '0']).includeTests).toBe(false);
     expect(ok('impact', ['X', '--include-tests=true']).includeTests).toBe(true);
     expect(ok('file_deps', ['a.ts', '--transitive']).transitive).toBe(true);
-    expect(ok('get_symbol', ['X', '--no-includeMembers']).includeMembers).toBe(false);
+    expect(ok('get_symbol', ['X', '--no-includeMembers'])).toEqual({ name: 'X', full: true });
     expect(ok('analyze', ['dead_code', '--include-exported']).includeExported).toBe(true);
   });
 
@@ -56,25 +56,29 @@ describe('parseToolArgs: flags', () => {
     expect(ok('impact', ['X', '--kinds', 'calls,reads']).kinds).toEqual(['CALLS', 'READS']);
     expect(ok('impact', ['X', '--kinds', 'CALLS', '--kinds', 'WRITES']).kinds).toEqual(['CALLS', 'WRITES']);
     expect(ok('find_symbol', ['X', '--kind', 'Function']).kinds).toEqual(['function']);
-    expect(ok('find_symbol', ['X', '--langs', 'TypeScript,go']).langs).toEqual(['typescript', 'go']);
     expect(err('impact', ['X', '--kinds', 'NOPE'])).toMatch(/^impact: kinds must be one of CALLS, .*\(got "NOPE"\)$/);
   });
 
-  it('aliases: --kind, --lang, --regex, plus tool-native names', () => {
-    expect(ok('find_symbol', ['X', '--lang', 'go']).langs).toEqual(['go']);
-    expect(ok('grep_symbols', ['p', '--regex']).isRegex).toBe(true);
+  it('aliases: --kind, --rev, ignored --regex, plus tool-native names', () => {
+    expect(err('find_symbol', ['X', '--lang', 'go'])).toMatch(/^Unknown flag --lang/);
+    expect(ok('grep_symbols', ['p', '--regex'])).toEqual({ pattern: 'p' });
+    expect(ok('grep_symbols', ['--regex', 'p', '--is-regex', 'true', '--no-regex'])).toEqual({ pattern: 'p' });
     expect(ok('grep_symbols', ['p', '--kind', 'function']).kinds).toEqual(['function']);
     expect(ok('impact', ['X', '--kind', 'calls']).kinds).toEqual(['CALLS']);
     // analyze has a real `kind` field, so --kind is not the plural alias there.
     expect(ok('analyze', ['--kind', 'fan_out']).kind).toBe('fan_out');
-    expect(ok('diff_impact', ['--rev', 'main...HEAD', '--staged'])).toEqual({ rev: 'main...HEAD', staged: true });
+    expect(ok('diff_impact', ['--rev', 'main...HEAD', '--staged'])).toEqual({ changes: 'main...HEAD' });
+    expect(ok('diff_impact', ['--rev=HEAD~1', '--depth', '2'])).toEqual({ depth: 2, changes: 'HEAD~1' });
+    expect(ok('diff_impact', ['--staged'])).toEqual({ changes: 'staged' });
+    expect(ok('diff_impact', ['--staged', 'false'])).toEqual({ changes: 'working' });
+    expect(ok('impact', ['--rev', 'main...HEAD'])).toEqual({ changes: 'main...HEAD' });
     expect(ok('context_pack', ['--path', 'src/a.ts'])).toEqual({ path: 'src/a.ts' });
     expect(ok('find_symbol', ['X', '--preview', '--limit', '2'])).toEqual({ name: 'X', preview: true, limit: 2 });
   });
 
   it('unknown flag lists the valid ones on one line', () => {
     const e = err('find_symbol', ['X', '--bogus']);
-    expect(e).toMatch(/^Unknown flag --bogus for find_symbol\. Flags: --name --kinds --langs --limit/);
+    expect(e).toMatch(/^Unknown flag --bogus for find_symbol\. Flags: --name --path --kinds/);
     expect(e).not.toContain('\n');
     expect(err('find_symbol', ['X', '--no-limit'])).toMatch(/^Unknown flag --no-limit/);
   });
@@ -85,7 +89,7 @@ describe('parseToolArgs: positionals', () => {
     expect(ok('impact', ['X', 'src/a.ts', '2', 'false'])).toEqual({ name: 'X', path: 'src/a.ts', depth: 2, includeTests: false });
     expect(ok('hierarchy', ['T', 'a.ts', '4'])).toEqual({ name: 'T', path: 'a.ts', depth: 4 });
     expect(ok('file_deps', ['a.ts', 'imports'])).toEqual({ path: 'a.ts', direction: 'imports' });
-    expect(ok('diff_impact', [])).toEqual({});
+    expect(ok('diff_impact', [])).toEqual({ changes: 'working' });
   });
 
   it('an enum word fills its enum field (who_calls X callees)', () => {
@@ -104,7 +108,7 @@ describe('parseToolArgs: positionals', () => {
 
   it('module_map boundary may be unquoted; extra positionals elsewhere are an error', () => {
     expect(ok('module_map', ['src/a', '->', 'src/b']).boundary).toBe('src/a -> src/b');
-    expect(err('find_symbol', ['a', 'b'])).toMatch(/^find_symbol: unexpected argument "b" \(takes <name>/);
+    expect(err('find_symbol', ['a', 'b', 'c'])).toMatch(/^find_symbol: unexpected argument "c" \(takes <name> <path>/);
   });
 });
 
@@ -138,13 +142,24 @@ describe('help', () => {
   it('toolHelp: synopsis, description, one line per flag', () => {
     const h = toolHelp('find_symbol');
     const lines = h.split('\n');
-    expect(lines[0]).toBe('Usage: pairs find_symbol <name> [--flag value ...] [--json|--pretty]');
+    expect(lines[0]).toBe('Usage: pairs find_symbol <name> [path] [--flag value ...]');
     expect(lines[1]).toBe(codeToolSchemas.find_symbol.description);
     expect(h).toContain('--limit  int 1-50  - default 20');
-    expect(h).toContain('--preview  bool  - default false; Include doc and first body lines per hit.');
+    expect(h).toContain('--preview  bool  - default true; Doc and first body lines per hit.');
     expect(h).toContain('--kinds  list<');
     expect(h).toContain('alias --kind');
     for (const f of toolFields('find_symbol')) expect(h).toContain(`--${f.name}`);
+  });
+
+  it('an alias runs its target tool with its own positionals and help', () => {
+    const r = parseToolArgs('hierarchy', ['T', 'a.ts', '4']);
+    expect(r).toEqual({ ok: true, tool: 'class_info', raw: { name: 'T', path: 'a.ts', depth: 4 } });
+    expect(toolHelp('hierarchy').split('\n')[1]).toMatch(/^Alias of class_info: /);
+    expect(commandList()).toContain('hierarchy → class_info');
+    expect(parseToolArgs('get_symbol', ['X', 'a.ts', '--include-members', 'false'])).toEqual({ ok: true, tool: 'find_symbol', raw: { name: 'X', path: 'a.ts', full: true } });
+    expect(parseToolArgs('call_path', ['X', 'main'])).toEqual({ ok: true, tool: 'who_calls', raw: { name: 'X', from: 'main', depth: 3 } });
+    expect(parseToolArgs('call_path', ['X', '--depth', '2'])).toEqual({ ok: true, tool: 'who_calls', raw: { name: 'X', depth: 2 } });
+    expect(parseToolArgs('get_symbol', ['X', '--full', 'false'])).toEqual({ ok: true, tool: 'find_symbol', raw: { name: 'X', full: false } });
   });
 
   it('every tool has help mentioning each of its fields', () => {
@@ -157,7 +172,7 @@ describe('help', () => {
   it('commandList: one line per tool with the first sentence', () => {
     const l = commandList();
     for (const tool of Object.keys(codeToolSchemas)) expect(l).toContain(`  ${tool}`);
-    expect(l).toContain('Locate a symbol definition by bare or qualified name, workspace-wide (file:line, kind, signature).');
+    expect(l).toContain('Find a symbol by bare/qualified name: file:line, kind, signature, doc, first body lines.');
     expect(l).not.toContain('Ambiguous names list candidates');
   });
 });

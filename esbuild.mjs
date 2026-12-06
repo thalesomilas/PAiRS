@@ -40,8 +40,6 @@ const common = {
 const bundles = [
   { entry: 'src/adapters/vscode/extension.ts', outfile: 'dist/extension.js', meta: 'extension' },
   { entry: 'src/adapters/cli/index.ts', outfile: 'dist/cli.js', meta: 'cli' },
-  // Kept out of cli.js: the MCP SDK is loaded only by `pairs mcp`.
-  { entry: 'src/adapters/mcp/serverCli.ts', outfile: 'dist/mcp-server.js', meta: 'mcp-server' },
 ];
 
 const contexts = await Promise.all(

@@ -1,6 +1,6 @@
 /**
  * Tool executors: validated input → rendered text. One per codeToolSchemas
- * entry. Pure over the CodeStore contract + core/analyze — no MCP or vscode
+ * entry. Pure over the CodeStore contract + core/analyze — no vscode
  * types here, so the VS Code Language Model Tools surface (Phase 1.6) reuses
  * them verbatim.
  *
@@ -41,7 +41,7 @@ export interface ExecutorDeps {
   /**
    * Returns the changed line ranges of the current diff. Injected for the same
    * reason as readSource: core must not shell out to git (R10), and
-   * diff_impact stays testable without a repository. When absent, diff_impact
+   * impact `changes` stays testable without a repository. When absent, it
    * reports that it is unavailable rather than answering "nothing changed" —
    * an empty blast radius from a missing diff source would read as "safe".
    */
@@ -60,7 +60,7 @@ export type Executors = {
 // most useful token in the output — off to the far end where it's easy to
 // miss, defeating the "compact text" point of these tools. 100 chars keeps a
 // typical signature readable while still fitting on one line; the full
-// signature is always one `get_symbol` call away, which is the right place
+// signature is always one `find_symbol full:true` call away, which is the right place
 // to pay for it.
 const SIGNATURE_CITE_MAX = 100;
 
@@ -100,7 +100,7 @@ export function moreFooter(
 }
 
 /**
- * @param full Skip whitespace-collapsing/truncation — for get_symbol, which
+ * @param full Skip whitespace-collapsing/truncation — for find_symbol full:true, which
  *   exists precisely to return the complete shape.
  * @param sig Include the signature. List tools whose rows are navigation
  *   targets (impact, who_calls, …) pass false: a dependant's parameter list is
@@ -584,7 +584,7 @@ const AMBIGUOUS_MAX = 10;
 
 /** Cycle members shown per line; a 40-module SCC is noise past this. */
 const CYCLE_MEMBERS_MAX = 12;
-/** Members listed by get_symbol for a large type. */
+/** Members listed by find_symbol full:true for a large type. */
 const MEMBERS_MAX = 40;
 
 const fuzzyTag = (c: string): string => (c === 'fuzzy' ? '  [fuzzy]' : '');
@@ -675,15 +675,111 @@ export function renderClassInfo(c: ClassInfo, limit: number): string {
   return lines.join('\n');
 }
 
+/** impact's `changes` value -> the diff to read: "working" (unstaged), "staged" (the index), or a git rev/range. */
+export function diffSourceOf(changes: string): { rev?: string; staged?: boolean } {
+  if (changes === 'working') return {};
+  if (changes === 'staged') return { staged: true };
+  return { rev: changes };
+}
+
 export function createExecutors(deps: ExecutorDeps): Executors {
   const { store } = deps;
 
+  /** find_symbol full:true — one symbol's whole declaration: full signature, doc, body excerpt, members. */
+  const fullSymbol = async (name: string, path: string | undefined): Promise<string> => {
+    const r = await resolveOne(store, name, path);
+    if ('message' in r) return r.message;
+    const s = r.sym;
+    const lines = [cite(s, true), s.doc ? `\ndoc: ${s.doc}` : ''].filter(Boolean);
+    // includeDoc is off because the doc is already rendered on its own line above.
+    const preview = renderPreview(s, deps.readSource, { includeDoc: false });
+    if (preview) lines.push(`\nbody:\n${preview}`);
+    const members = await store.membersOf(s.id);
+    if (members.length > 0) {
+      // Members get the capped one-line citation: the type's own signature
+      // above is the full-fidelity part, and a large class would otherwise
+      // dump every method's untruncated signature into one answer.
+      lines.push(`\nmembers (${members.length}):`);
+      for (const m of members.slice(0, MEMBERS_MAX)) lines.push(`  - ${cite(m)}`);
+      if (members.length > MEMBERS_MAX) lines.push(`… +${members.length - MEMBERS_MAX} more (use outline on ${s.file})`);
+    }
+    return lines.join('\n');
+  };
+
+  /** impact with `changes`: one merged walk from every symbol the diff touches. */
+  const changesImpact = async (input: CodeToolInput<'impact'> & { changes: string }): Promise<string> => {
+    if (!deps.collectDiff) return 'impact changes is unavailable here (no diff source configured).';
+    let hunks: DiffHunk[];
+    try {
+      hunks = await deps.collectDiff(diffSourceOf(input.changes));
+    } catch (err) {
+      return `Could not read the diff: ${(err as Error).message}`;
+    }
+    if (hunks.length === 0) {
+      const what = input.changes === 'working' ? 'the working tree' : input.changes === 'staged' ? 'the index' : `\`${input.changes}\``;
+      return `No changes in ${what} — nothing to analyze.`;
+    }
+    const kinds = input.kinds?.length ? input.kinds : undefined;
+    const kindNote = kinds ? ` via ${kinds.join('/')} only` : '';
+    const res = await diffImpact(store, hunks, input.depth, kinds, input.includeTests);
+
+    const lines: string[] = [];
+    lines.push(
+      `${res.changed.length} changed symbol(s) across ${new Set(res.changed.map((c) => c.symbol.file)).size} file(s):`
+    );
+    const changed = paginate(res.changed, input.limit, 0, { max: 200 });
+    for (const c of changed.page) lines.push(`  * ${citeBare(c.symbol)}`);
+    if (changed.note) lines.push(changed.note.trimStart());
+
+    if (res.dependants.length === 0) {
+      lines.push(`\nNothing depends on the changed symbols within ${input.depth} hop(s)${kindNote}.`);
+    } else {
+      const external = res.dependants.filter((d) => !d.alsoChanged);
+      const { page, note } = paginate(external, input.limit, input.offset, { max: 200, canOffset: true });
+      const trunc = res.truncated ? ` (walk truncated at depth ${input.depth})` : '';
+      lines.push(`\n${external.length} dependant(s)${kindNote} outside the change${trunc}:`);
+      // seedCount is the payload a per-symbol impact call cannot give: a
+      // dependant reached from several changed symbols is one review, not N.
+      lines.push(
+        page
+          .map((d) => {
+            const shared = d.viaSeeds.length > 1 ? `  [via ${d.viaSeeds.length} changed symbols]` : '';
+            return `  - d${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}${shared}`;
+          })
+          .join('\n') + note
+      );
+      const files = paginate(res.affectedFiles, input.limit, 0, { max: 200 });
+      lines.push(`\n${res.affectedFiles.length} file(s) to re-check:`);
+      for (const f of files.page) lines.push(`  ${f}`);
+      if (files.note) lines.push(files.note.trimStart());
+    }
+
+    if (res.unattributed.length > 0) {
+      // Never fold this into the dependant count: these are changes the walk
+      // could not reason about at all, so "0 dependants" plus a silent
+      // unattributed hunk would be a false all-clear.
+      lines.push(`\n${res.unattributed.length} changed hunk(s) matched no indexed symbol (review by hand):`);
+      const un = paginate(res.unattributed, input.limit, 0, { max: 200 });
+      for (const u of un.page) lines.push(`  ${u.path}:${u.startLine}-${u.endLine} [${u.reason}]`);
+      if (un.note) lines.push(un.note.trimStart());
+    }
+    if (res.hiddenTestEdges > 0) {
+      lines.push(`\n(… ${res.hiddenTestEdges} test-file edge(s) hidden; pass includeTests to see them)`);
+    }
+    return lines.join('\n');
+  };
+
   const base: Executors = {
     async find_symbol(input) {
+      if (input.full) return fullSymbol(input.name, input.path);
       const hit = await store.lookup(input.name);
       let syms = isAmbiguous(hit) ? hit.candidates : hit;
       if (input.kinds?.length) syms = syms.filter((s) => input.kinds!.includes(s.kind));
-      if (input.langs?.length) syms = syms.filter((s) => input.langs!.includes(s.lang));
+      // A path hint narrows the list when it matches; otherwise it is ignored
+      // (a hint that rules out every hit must not read as "no such symbol").
+      if (input.path && syms.some((s) => pathMatchesHint(s.file, input.path!))) {
+        syms = syms.filter((s) => pathMatchesHint(s.file, input.path!));
+      }
       if (syms.length === 0) {
         const hadAny = isAmbiguous(hit) ? hit.candidates.length > 0 : hit.length > 0;
         // Filtered-out hits exist, so a near-name suggestion would only mislead.
@@ -699,34 +795,6 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         })
         .join('\n');
       return `${page.length} definition(s) for "${input.name}":\n` + body + note;
-    },
-
-    async get_symbol(input) {
-      const r = await resolveOne(store, input.name, input.path);
-      if ('message' in r) return r.message;
-      const s = r.sym;
-      const lines = [
-        cite(s, true),
-        s.doc ? `\ndoc: ${s.doc}` : '',
-      ].filter(Boolean);
-      // Unconditional here (unlike find_symbol's opt-in flag): get_symbol is
-      // by definition the "show me this symbol's shape" call, so the excerpt
-      // is always what the caller came for. includeDoc is off because the doc
-      // is already rendered on its own line above.
-      const preview = renderPreview(s, deps.readSource, { includeDoc: false });
-      if (preview) lines.push(`\nbody:\n${preview}`);
-      if (input.includeMembers) {
-        const members = await store.membersOf(s.id);
-        if (members.length > 0) {
-          // Members get the capped one-line citation: the type's own signature
-          // above is the full-fidelity part, and a large class would otherwise
-          // dump every method's untruncated signature into one answer.
-          lines.push(`\nmembers (${members.length}):`);
-          for (const m of members.slice(0, MEMBERS_MAX)) lines.push(`  - ${cite(m)}`);
-          if (members.length > MEMBERS_MAX) lines.push(`… +${members.length - MEMBERS_MAX} more (use outline on ${s.file})`);
-        }
-      }
-      return lines.join('\n');
     },
 
     async outline(input) {
@@ -750,6 +818,8 @@ export function createExecutors(deps: ExecutorDeps): Executors {
     },
 
     async impact(input) {
+      if (input.changes) return changesImpact(input as typeof input & { changes: string });
+      if (!input.name) return 'impact needs `name` (a symbol) or `changes` ("working", "staged" or a git rev).';
       const r = await resolveOne(store, input.name, input.path);
       if ('message' in r) return r.message;
       // An empty `kinds` array must mean "no restriction", not "no kinds":
@@ -763,7 +833,7 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const res = await impact(store, r.sym.id, input.depth, kinds, input.includeTests);
       if (!res) return `No symbol id for "${input.name}".`;
       if (res.dependants.length === 0) return `Nothing depends on ${cite(res.seed)} within ${input.depth} hop(s)${kindNote}.`;
-      const { page, note } = paginate(res.dependants, input.limit, 0, { max: 200 });
+      const { page, note } = paginate(res.dependants, input.limit, input.offset, { max: 200, canOffset: true });
       const trunc = res.capped
         ? ` (walk capped at ${IMPACT_MAX_NODES} nodes — a hub; narrow with kinds or depth)`
         : res.truncated
@@ -773,97 +843,6 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       // An agent must never mistake a filtered list for a complete one.
       const hiddenNote = res.hiddenTestEdges > 0 ? `\n(… ${res.hiddenTestEdges} test-file edge(s) hidden; pass includeTests to see them)` : '';
       return `${res.dependants.length} dependant(s)${kindNote} of ${res.seed.qualified || res.seed.name}${trunc}:\n${body}${note}${hiddenNote}`;
-    },
-
-    async diff_impact(input) {
-      if (!deps.collectDiff) return 'diff_impact is unavailable here (no diff source configured).';
-      let hunks: DiffHunk[];
-      try {
-        hunks = await deps.collectDiff({ rev: input.rev, staged: input.staged });
-      } catch (err) {
-        return `Could not read the diff: ${(err as Error).message}`;
-      }
-      if (hunks.length === 0) {
-        const what = input.rev ? `\`${input.rev}\`` : input.staged ? 'the index' : 'the working tree';
-        return `No changes in ${what} — nothing to analyze.`;
-      }
-      const kinds = input.kinds?.length ? input.kinds : undefined;
-      const kindNote = kinds ? ` via ${kinds.join('/')} only` : '';
-      const res = await diffImpact(store, hunks, input.depth, kinds, input.includeTests);
-
-      const lines: string[] = [];
-      lines.push(
-        `${res.changed.length} changed symbol(s) across ${new Set(res.changed.map((c) => c.symbol.file)).size} file(s):`
-      );
-      const changed = paginate(res.changed, input.limit, 0, { max: 200 });
-      for (const c of changed.page) lines.push(`  * ${citeBare(c.symbol)}`);
-      if (changed.note) lines.push(changed.note.trimStart());
-
-      if (res.dependants.length === 0) {
-        lines.push(`\nNothing depends on the changed symbols within ${input.depth} hop(s)${kindNote}.`);
-      } else {
-        const external = res.dependants.filter((d) => !d.alsoChanged);
-        const { page, note } = paginate(external, input.limit, input.offset, { max: 200, canOffset: true });
-        const trunc = res.truncated ? ` (walk truncated at depth ${input.depth})` : '';
-        lines.push(`\n${external.length} dependant(s)${kindNote} outside the change${trunc}:`);
-        // seedCount is the payload a per-symbol impact call cannot give: a
-        // dependant reached from several changed symbols is one review, not N.
-        lines.push(
-          page
-            .map((d) => {
-              const shared = d.viaSeeds.length > 1 ? `  [via ${d.viaSeeds.length} changed symbols]` : '';
-              return `  - d${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}${shared}`;
-            })
-            .join('\n') + note
-        );
-        const files = paginate(res.affectedFiles, input.limit, 0, { max: 200 });
-        lines.push(`\n${res.affectedFiles.length} file(s) to re-check:`);
-        for (const f of files.page) lines.push(`  ${f}`);
-        if (files.note) lines.push(files.note.trimStart());
-      }
-
-      if (res.unattributed.length > 0) {
-        // Never fold this into the dependant count: these are changes the walk
-        // could not reason about at all, so "0 dependants" plus a silent
-        // unattributed hunk would be a false all-clear.
-        lines.push(`\n${res.unattributed.length} changed hunk(s) matched no indexed symbol (review by hand):`);
-        const un = paginate(res.unattributed, input.limit, 0, { max: 200 });
-        for (const u of un.page) lines.push(`  ${u.path}:${u.startLine}-${u.endLine} [${u.reason}]`);
-        if (un.note) lines.push(un.note.trimStart());
-      }
-      if (res.hiddenTestEdges > 0) {
-        lines.push(`\n(… ${res.hiddenTestEdges} test-file edge(s) hidden; pass includeTests to see them)`);
-      }
-      return lines.join('\n');
-    },
-
-    async hierarchy(input) {
-      const r = await resolveOne(store, input.name, input.path);
-      if ('message' in r) return r.message;
-      const res = await hierarchy(store, r.sym.id, input.depth);
-      if (!res) return `No symbol id for "${input.name}".`;
-      if (res.ancestors.length === 0 && res.descendants.length === 0) {
-        return `No EXTENDS/IMPLEMENTS edges for ${cite(res.seed)} within ${input.depth} hop(s).`;
-      }
-      const render = (nodes: typeof res.ancestors) => paginate(nodes, input.limit, 0, { max: 200 });
-      const lines = [`Hierarchy for ${res.seed.qualified || res.seed.name}:`];
-      if (res.ancestors.length > 0) {
-        const { page, note } = render(res.ancestors);
-        const trunc = res.ancestorsTruncated ? ` (walk truncated at depth ${input.depth})` : '';
-        lines.push(`\n${res.ancestors.length} ancestor(s)${trunc}:`);
-        lines.push(page.map((d) => `  - up${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}`).join('\n') + note);
-      } else {
-        lines.push('\nNo ancestors (extends/implements nothing indexed).');
-      }
-      if (res.descendants.length > 0) {
-        const { page, note } = render(res.descendants);
-        const trunc = res.descendantsTruncated ? ` (walk truncated at depth ${input.depth})` : '';
-        lines.push(`\n${res.descendants.length} descendant(s)${trunc}:`);
-        lines.push(page.map((d) => `  - down${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}`).join('\n') + note);
-      } else {
-        lines.push('\nNo descendants (nothing extends/implements this).');
-      }
-      return lines.join('\n');
     },
 
     async class_diagram(input) {
@@ -887,11 +866,26 @@ export function createExecutors(deps: ExecutorDeps): Executors {
     async who_calls(input) {
       const r = await resolveOne(store, input.name, input.path);
       if ('message' in r) return r.message;
+      if (input.from || input.to || (input.depth ?? 1) > 1) {
+        // Multi-hop answers (formerly call_path): fuzzy edges multiply along a
+        // path, so they are opt-in here, unlike the one-hop listing.
+        const depth = input.depth ?? 3;
+        const o = { depth, limit: input.limit, includeFuzzy: input.includeFuzzy ?? false, includeTests: input.includeTests };
+        if (input.from || input.to) {
+          const other = await resolveOne(store, (input.from ?? input.to)!, undefined);
+          if ('message' in other) return other.message;
+          const res = input.from ? await callPaths(store, other.sym, r.sym, o) : await callPaths(store, r.sym, other.sym, o);
+          return renderCallPaths(res, depth);
+        }
+        if (input.direction === 'callees') return 'depth > 1 walks callers only; use from/to for call paths, or depth 1 for callees.';
+        return renderCallerTree(await callerTree(store, r.sym, o), depth);
+      }
+      const includeFuzzy = input.includeFuzzy ?? true;
       const edges =
         input.direction === 'callers'
           ? await store.edgesTo([r.sym.id], CALL_KINDS)
           : await store.edgesFrom([r.sym.id], CALL_KINDS);
-      const fuzzyFiltered = input.includeFuzzy ? edges : edges.filter((e) => e.confidence !== 'fuzzy');
+      const fuzzyFiltered = includeFuzzy ? edges : edges.filter((e) => e.confidence !== 'fuzzy');
       const side = input.direction === 'callers' ? 'from' : 'to';
       const hiddenTestCount = input.includeTests
         ? 0
@@ -904,7 +898,7 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const groups = groupCallEdges(filtered, side);
       // Fetch only the page's symbols — fetching every counterpart before
       // slicing made large fan-ins cost a store round-trip per discarded row.
-      const { page: groupPage, note } = paginate(groups, input.limit, 0, { max: 100 });
+      const { page: groupPage, note } = paginate(groups, input.limit, 0, { max: 200 });
       const syms = await store.getMany(groupPage.map((g) => g.id));
       const page = groupPage.map((g) => ({ s: syms.get(g.id), g })).filter((x) => x.s);
       // Callers are cited at the *reference site* (`EdgeRecord.line` is in the
@@ -916,19 +910,6 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const sites = input.direction === 'callers' ? ' (file:line = call site)' : '';
       const total = groups.length === filtered.length ? '' : ` / ${filtered.length} call sites`;
       return `${groups.length} ${input.direction}${total} of ${r.sym.qualified || r.sym.name}${sites}:\n${body}${note}${hiddenNote}`;
-    },
-
-    async call_path(input) {
-      const r = await resolveOne(store, input.name, input.path);
-      if ('message' in r) return r.message;
-      const o = { depth: input.depth, limit: input.limit, includeFuzzy: input.includeFuzzy, includeTests: input.includeTests };
-      if (input.from) {
-        const f = await resolveOne(store, input.from, input.fromPath);
-        if ('message' in f) return f.message;
-        const res = await callPaths(store, f.sym, r.sym, o);
-        return renderCallPaths(res, input.depth);
-      }
-      return renderCallerTree(await callerTree(store, r.sym, o), input.depth);
     },
 
     async class_info(input) {
@@ -1061,13 +1042,25 @@ export function createExecutors(deps: ExecutorDeps): Executors {
     },
 
     async grep_symbols(input) {
+      // Always a regex, except: no metacharacters means a plain substring (same
+      // matches, but SQL can pre-filter), and an invalid regex is matched literally.
+      let isRegex = /[\\^$.*+?()[\]{}|]/.test(input.pattern);
+      let invalid = false;
+      if (isRegex) {
+        try {
+          new RegExp(input.pattern, 'i');
+        } catch {
+          isRegex = false;
+          invalid = true;
+        }
+      }
       const symbols = await store.grepSymbols(input.pattern, {
-        isRegex: input.isRegex,
+        isRegex,
         kinds: input.kinds as SymbolRecord['kind'][] | undefined,
         pathPrefix: input.pathPrefix,
         limit: PROBE_MAX.grep + 1,
       });
-      const mode = input.isRegex ? ' (regex)' : '';
+      const mode = invalid ? ' (invalid regex, matched literally)' : '';
       if (symbols.length === 0) return `No symbols match "${input.pattern}"${mode}.`;
       const { page, note } = paginate(symbols, input.limit, 0, { max: 100, atLeast: symbols.length > PROBE_MAX.grep });
       return `${symbols.length > PROBE_MAX.grep ? `${PROBE_MAX.grep}+` : symbols.length} symbol(s) match "${input.pattern}"${mode}:\n` +

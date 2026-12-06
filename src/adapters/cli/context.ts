@@ -34,7 +34,7 @@ import {
 } from '../../core/indexer/nodeFsDeps';
 import { fileQuerySource, ParserRegistryImpl } from '../../core/indexer/parserRegistryImpl';
 import { WatchQueue } from '../../core/indexer/watchQueue';
-import { codeToolSchemas } from '../../core/tools/tools';
+import { resolveTool } from './args';
 import { withIndexLock } from '../../platform/indexLock';
 import {
   ensurePairsDir,
@@ -108,7 +108,7 @@ export type CommandKind =
 
 export function classifyCommand(command: string | undefined): CommandKind {
   if (command === undefined) return 'unknown';
-  if ((codeToolSchemas as Record<string, unknown>)[command] !== undefined) return 'graph';
+  if (resolveTool(command)) return 'graph';
   switch (command) {
     case 'coverage': // not an agent tool (kept out of the AI tool list), but reads the graph like one
       return 'graph';

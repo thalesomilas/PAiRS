@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { indexProject } from '../../test/indexProject';
 import type { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
-import { codeToolSchemas } from '../../core/tools/tools';
+import { AGENT_TOOL_NAMES } from '../../core/tools/tools';
 import { registerLmTools } from './extension';
 
 type Registered = { name: string; impl: { invoke: (o: { input: unknown }) => Promise<{ parts: Array<{ value: string }> }> } };
@@ -76,19 +76,20 @@ describe('Copilot / Language Model Tools integration', () => {
 
   const tool = (name: string) => registered.find((t) => t.name === name)!;
 
-  it('registers every analysis tool under the pairs_ prefix', () => {
-    expect(registered.map((t) => t.name).sort()).toEqual(Object.keys(codeToolSchemas).map((k) => `pairs_${k}`).sort());
+  it('registers every agent tool under the pairs_ prefix, and no CLI-only tool', () => {
+    expect(registered.map((t) => t.name).sort()).toEqual(AGENT_TOOL_NAMES.map((k) => `pairs_${k}`).sort());
+    expect(registered.map((t) => t.name)).not.toContain('pairs_brief');
   });
 
   it('leaves out tools listed in pairs.disabledTools', () => {
     vi.mocked(vscode.lm.registerTool).mockClear();
-    vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({ get: (_k: string, d: unknown) => ['analyze', 'rename_symbol'] } as never);
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({ get: (_k: string, d: unknown) => ['module_map', 'rename_symbol'] } as never);
     const ws = { root, name: 'fixture', store, indexer: {}, parsers: {}, filter: {}, pairsDir: root } as any;
     registerLmTools([ws]);
     const names = vi.mocked(vscode.lm.registerTool).mock.calls.map(([n]) => n);
-    expect(names).not.toContain('pairs_analyze');
+    expect(names).not.toContain('pairs_module_map');
     expect(names).not.toContain('pairs_rename_symbol');
-    expect(names).toHaveLength(Object.keys(codeToolSchemas).length - 2);
+    expect(names).toHaveLength(AGENT_TOOL_NAMES.length - 2);
   });
 
   it('invokes find_symbol with the model’s input and returns the result as text', async () => {
@@ -103,8 +104,18 @@ describe('Copilot / Language Model Tools integration', () => {
     expect(res.parts[0]!.value).toMatch(/^Error:/);
   });
 
-  it('reports the open folders when the requested workspaceFolder does not exist', async () => {
-    const res = await tool('pairs_find_symbol').impl.invoke({ input: { name: 'lineTotal', workspaceFolder: 'missing' } });
-    expect(res.parts[0]!.value).toBe('Error: no open workspace folder named "missing". Open folders: fixture');
+  it('routes a call to the workspace folder its path points into', async () => {
+    vi.mocked(vscode.lm.registerTool).mockClear();
+    const other = await indexProject({ 'lib/other.ts': 'export function lineTotal(): number {\n  return 0;\n}\n' });
+    const mk = (r: string, name: string, s: SqliteCodeStore) => ({ root: r, name, store: s, indexer: {}, parsers: {}, filter: {}, pairsDir: r }) as any;
+    registerLmTools([mk(root, 'fixture', store), mk(other.root, 'other', other.store)]);
+    const outline = vi.mocked(vscode.lm.registerTool).mock.calls.find(([n]) => n === 'pairs_outline')![1] as unknown as Registered['impl'];
+    const viaAbs = await outline.invoke({ input: { path: `${other.root}/lib/other.ts` } });
+    expect(viaAbs.parts[0]!.value).toContain('lib/other.ts');
+    const viaPrefix = await outline.invoke({ input: { path: 'other/lib/other.ts' } });
+    expect(viaPrefix.parts[0]!.value).toContain('lib/other.ts');
+    const firstByDefault = await outline.invoke({ input: { path: 'src/pricing.ts' } });
+    expect(firstByDefault.parts[0]!.value).toContain('lineTotal');
+    await other.store.dispose();
   });
 });

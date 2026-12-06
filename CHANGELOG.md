@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.0.0 (unreleased) — breaking
+
+Smaller tool surface: Copilot gets 9 tools instead of 17, and their descriptions + schemas shrink from about 13.1k to 5.8k characters (~3.3k → ~1.5k tokens per request).
+
+### Merged tools (old names stay CLI aliases)
+
+- `get_symbol` → `find_symbol` with `full: true` (CLI `--full`). `find_symbol` now previews by default (`preview` defaults to true; `--preview` still accepted, `--no-preview` for one line per hit).
+- `call_path` → `who_calls`: `depth > 1` gives the callers tree, `from` / `to` the call paths between two symbols.
+- `diff_impact` → `impact` with `changes: "working" | "staged" | <rev>`; `name` is optional. CLI `--rev X` and `--staged` still work on both names.
+- `hierarchy` → `class_info`.
+
+### CLI-only tools
+
+- `brief`, `context_pack`, `analyze` and `class_diagram` are no longer Copilot tools (`agent: false` in the schema); they remain `pairs` commands. `pairs.disabledTools` lists agent tools only.
+
+### Removed parameters
+
+- `workspaceFolder`: a Copilot call goes to the folder its `path` points into (absolute path, existing relative path, or `<folder>/` prefix), otherwise the first folder.
+- `isRegex` (grep_symbols): the pattern is always a case-insensitive regex; an invalid regex matches literally. CLI `--regex` is accepted and ignored.
+- `langs` (find_symbol; CLI `--lang` is now an unknown flag), `includeMembers` (get_symbol; members are always included with `--full`), `fromPath` (call_path).
+
+### Output
+
+- Code tools answer in prose only. `--json` / `--pretty` on a code tool is an error; they still apply to `stats`, `coverage`, `query` and `files`. The parallel JSON renderers are gone.
+
+### Removed: MCP
+
+- `pairs mcp`, `dist/mcp-server.js` and the `@modelcontextprotocol/sdk` / `zod-to-json-schema` dev dependencies. Claude Code uses the `pairs` skill; Copilot the Language Model Tools.
+
 ## 0.29.0
 
 ### Agent integration

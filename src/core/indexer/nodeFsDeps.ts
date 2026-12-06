@@ -1,5 +1,5 @@
 /**
- * Node-fs workspace enumeration + file reads for the headless CLI/MCP path.
+ * Node-fs workspace enumeration + file reads for the headless CLI path.
  *
  * Adapted from vendor/reference-indexer/src/index/nodeFsDeps.ts, with
  * `.pairs` in the skip set (`.pairs/` holds PAiRS's own

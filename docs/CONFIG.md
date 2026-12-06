@@ -44,7 +44,7 @@ Quick guide to all configuration files in PAiRS.
 - **Reason**: Ensures consistency; single optimization point
 
 ### Extension / CLI Settings
-- **`pairs.disabledTools`**: tool names not registered as Language Model Tools.
+- **`pairs.disabledTools`**: agent tool names (the 9 Copilot tools) not registered as Language Model Tools.
 - **`pairs.skillLocation`** (`user` default | `workspace` | `off`): where the Claude Code skill is written. `user` = `~/.claude/skills/pairs/SKILL.md` (one copy for every project/worktree); `workspace` = `<folder>/.claude/skills/pairs/SKILL.md`. Only rewritten when content differs.
 - **`pairs.hover.enabled`** (default `true`), **`pairs.hover.maxItems`** (5, range 1–20) and **`pairs.hover.includeFuzzy`** (false) control the hover insight section. The provider lives in `src/adapters/vscode/hover.ts` and the logic in `src/core/analyze/symbolInsight.ts`. Turning `enabled` on or off registers or unregisters the provider immediately.
 - **`pairs.relations.enabled`** (default `false`), **`pairs.relations.depth`** (2, range 1–6) and **`pairs.relations.maxPerNode`** (12) control the Relations window, a webview view in the `pairs-panel` panel container. The view only appears when it's enabled. The pieces live in three files:

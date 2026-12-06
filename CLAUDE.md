@@ -81,7 +81,7 @@ src/
 
 1. **Adapter Layer** (`adapters/`)
    - `vscode/extension.ts`: Activates the extension, opens workspace store, indexes, registers tools, writes Claude Code skill
-   - `cli/index.ts`: CLI subcommand router; renders tool outputs as compact prose (default), compact JSON (`--json`) or indented JSON (`--pretty`)
+   - `cli/index.ts`: CLI subcommand router; code tools answer in prose; `--json` (compact) / `--pretty` (indented) only for stats/coverage/query/files
    - Adapter **never imports `vscode`** except in extension.ts (enforced by eslint `no-restricted-imports`)
 
 2. **Indexer** (`core/indexer/`)
@@ -119,25 +119,25 @@ src/
 **Common queries for PAiRS (meta!):**
 ```bash
 # Find adapter layer violations (G1 rule: adapters/ only)
-/pairs grep_symbols "import.*vscode" --regex --preview
+/pairs grep_symbols "import.*vscode"
 
 # Trace tool registration pipeline
 /pairs impact "codeToolSchemas" --depth 2
 
 # Verify confidence label usage (resolved vs fuzzy)
-/pairs grep_symbols "resolved|fuzzy|confidence" --regex
+/pairs grep_symbols "resolved|fuzzy|confidence"
 
 # Check index store facade usage
 /pairs who_calls "sqliteCodeStore" --direction callers --preview
 
 # Audit extension activation flow
-/pairs find_symbol "extension.ts" --path "src/adapters/vscode" --preview
+/pairs outline src/adapters/vscode/extension.ts
 ```
 
 **Usage examples for users:**
 
-- Find a symbol: `pairs find_symbol SymbolName` (with `preview:true` to inline doc + code)
-- Get full declaration: `pairs get_symbol SymbolName`
+- Find a symbol: `pairs find_symbol SymbolName` (inlines doc + first body lines; `--no-preview` for one line per hit)
+- Get full declaration: `pairs find_symbol SymbolName --full`
 - See file structure: `pairs outline path/to/file.ts`
 - Check what calls a function: `pairs who_calls FunctionName`
 - Check what breaks if I change this: `pairs impact SymbolName`
@@ -161,7 +161,7 @@ These CLI commands are the same ones exposed via VS Code Language Model Tools an
 - **[src/adapters/vscode/skills.ts](src/adapters/vscode/skills.ts)** — Generates `.claude/skills/pairs/SKILL.md` (auto-synced skill file)
 
 ### CLI
-- **[src/adapters/cli/index.ts](src/adapters/cli/index.ts)** — Subcommand router, output formatting (prose default, `--json` compact, `--pretty` indented)
+- **[src/adapters/cli/index.ts](src/adapters/cli/index.ts)** — Subcommand router; code tools answer in prose, `--json`/`--pretty` only for data commands
 
 ### Core Indexing
 - **[src/core/indexer/codeIndexerImpl.ts](src/core/indexer/codeIndexerImpl.ts)** — Orchestrates parsing + store writes
@@ -244,11 +244,12 @@ pairs watch                    # Index once, then watch & re-index on save
 
 ### Symbol Queries
 ```bash
-pairs find_symbol login --preview
-pairs get_symbol login --path src/auth.ts
-pairs grep_symbols "^login" --regex
+pairs find_symbol login
+pairs find_symbol login --path src/auth.ts --full
+pairs grep_symbols "^login"
 pairs who_calls login --direction callers   # or: pairs who_calls login callees
-pairs find_symbol login --kind function --lang go --limit 5
+pairs who_calls login --depth 3             # callers tree; --from main / --to X for call paths
+pairs find_symbol login --kind function --limit 5
 ```
 
 **Flags:** every field of a tool's zod input schema is a `--flag` (also `--kebab-case`, `--flag=value`). Booleans: `--flag`, `--no-flag` or `--flag false`; lists are comma-separated (`--kinds CALLS,READS`). Unknown flags and bad values fail with a one-line error. `pairs <tool> --help` prints flags generated from the schema; `pairs --help` lists all commands. Parsing lives in `src/adapters/cli/args.ts`.
@@ -256,11 +257,11 @@ pairs find_symbol login --kind function --lang go --limit 5
 ### Graph Analysis
 ```bash
 pairs impact login --depth 3
-pairs hierarchy AuthService
+pairs class_info AuthService
 pairs file_deps src/auth.ts --direction importers --transitive
 pairs module_map
 pairs analyze dead_code --includeExported
-pairs diff_impact --rev main...HEAD
+pairs impact --changes main...HEAD     # or working / staged
 pairs coverage --path src/auth --status none,uncertain   # static test reachability with confidence (estimate, no test run)
 ```
 
@@ -291,10 +292,10 @@ pairs query 'SELECT * FROM Symbol LIMIT 10'  # Raw SQL
 
 1. Define schema in `core/tools/tools.ts` (Zod + description).
 2. Implement query logic in `core/tools/executors.ts`.
-3. Register in `codeToolSchemas` export.
-4. Extension auto-discovers it as a Language Model Tool.
-5. CLI auto-discovers it as a subcommand.
-6. Skill file regenerates on next extension activation.
+3. Register in `codeToolSchemas` export with `agent: true` (Copilot Language Model Tool) or `agent: false` (CLI-only). Agent tool descriptions + schemas ship with every Copilot request: budget ~1500 description chars / 5500 schema chars in total (`lmManifest.test.ts`).
+4. `npm run sync-lm-tools` regenerates the package.json manifest from agent tools.
+5. CLI auto-discovers it as a subcommand. Merged/renamed tools keep old names in `CLI_ALIASES` (`adapters/cli/args.ts`).
+6. Edit `.claude/skills/pairs/SKILL.md`, then `npm run sync-skill`.
 
 ### Debugging the Index
 

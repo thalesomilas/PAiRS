@@ -56,7 +56,7 @@
     },
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In an untrusted workspace the diff_impact tool is disabled because it runs git, which honours repository-local configuration. Everything else only reads source files."
+      "description": "In an untrusted workspace impact's `changes` mode (git diff) is disabled because it runs git, which honours repository-local configuration. Everything else only reads source files."
     }
   },
   "contributes": {
@@ -76,6 +76,10 @@
       {
         "command": "pairs.moduleMap",
         "title": "PAiRS: Show Module Map"
+      },
+      {
+        "command": "pairs.coverageReport",
+        "title": "PAiRS: Test Coverage Report"
       },
       {
         "command": "pairs.showRelations",
@@ -122,10 +126,6 @@
       {
         "command": "pairs.markReviewed",
         "title": "PAiRS: Mark Changes Reviewed"
-      },
-      {
-        "command": "pairs.coverageReport",
-        "title": "PAiRS: Test Coverage Report"
       }
     ],
     "menus": {
@@ -144,6 +144,10 @@
         },
         {
           "command": "pairs.moduleMap",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.coverageReport",
           "when": "workspaceFolderCount > 0"
         },
         {
@@ -188,10 +192,6 @@
         },
         {
           "command": "pairs.markReviewed",
-          "when": "workspaceFolderCount > 0"
-        },
-        {
-          "command": "pairs.coverageReport",
           "when": "workspaceFolderCount > 0"
         }
       ],
@@ -308,26 +308,18 @@
             "type": "string",
             "enum": [
               "find_symbol",
-              "get_symbol",
               "outline",
               "impact",
-              "diff_impact",
-              "hierarchy",
-              "class_diagram",
               "who_calls",
-              "call_path",
               "class_info",
               "file_deps",
               "module_map",
-              "analyze",
               "rename_symbol",
-              "grep_symbols",
-              "brief",
-              "context_pack"
+              "grep_symbols"
             ]
           },
           "default": [],
-          "description": "Tool names to not register as in-editor Language Model Tools, e.g. \"analyze\"."
+          "description": "Tool names to not register as in-editor Language Model Tools, e.g. \"rename_symbol\"."
         },
         "pairs.skillLocation": {
           "type": "string",
@@ -385,16 +377,20 @@
     "languageModelTools": [
       {
         "name": "pairs_find_symbol",
-        "displayName": "PAiRS: find symbol definition",
+        "displayName": "PAiRS: find symbol",
         "toolReferenceName": "pairsFindSymbol",
-        "modelDescription": "Locate a symbol definition by bare or qualified name, workspace-wide (file:line, kind, signature). Use instead of grep/Read. preview:true adds doc + first body lines. Ambiguous names list candidates.",
+        "modelDescription": "Find a symbol by bare/qualified name: file:line, kind, signature, doc, first body lines. full:true: whole declaration + members. Use instead of grep/Read.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string",
-              "description": "Bare or qualified name, e.g. \"login\" or \"AuthService::login\"."
+              "description": "Bare or qualified, e.g. \"Auth::login\"."
+            },
+            "path": {
+              "type": "string",
+              "description": "Prefer the definition in this file (path or suffix)."
             },
             "kinds": {
               "type": "array",
@@ -420,26 +416,13 @@
               },
               "description": "Restrict to these kinds."
             },
-            "langs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "c",
-                  "cpp",
-                  "python",
-                  "javascript",
-                  "typescript",
-                  "java",
-                  "go",
-                  "ruby",
-                  "dart",
-                  "rust",
-                  "css",
-                  "html",
-                  "gdscript"
-                ]
-              }
+            "full": {
+              "type": "boolean",
+              "description": "Whole declaration of one symbol, with members."
+            },
+            "preview": {
+              "type": "boolean",
+              "description": "Doc and first body lines per hit."
             },
             "limit": {
               "type": "integer",
@@ -450,45 +433,6 @@
               "type": "integer",
               "minimum": 0,
               "description": "Skip this many results (paging)."
-            },
-            "preview": {
-              "type": "boolean",
-              "description": "Include doc and first body lines per hit."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          },
-          "required": [
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "pairs_get_symbol",
-        "displayName": "PAiRS: get full declaration",
-        "toolReferenceName": "pairsGetSymbol",
-        "modelDescription": "Full declaration of a symbol: signature, doc, body excerpt, members. Use instead of Read for a symbol's shape.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Bare or qualified name."
-            },
-            "path": {
-              "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
-            },
-            "includeMembers": {
-              "type": "boolean",
-              "description": "List members of a type/impl."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
             }
           },
           "required": [
@@ -498,7 +442,7 @@
       },
       {
         "name": "pairs_outline",
-        "displayName": "PAiRS: file outline",
+        "displayName": "PAiRS: outline",
         "toolReferenceName": "pairsOutline",
         "modelDescription": "Symbols of one file with signatures and line numbers, in order. Use instead of Read to see a file's shape.",
         "canBeReferencedInPrompt": true,
@@ -508,10 +452,6 @@
             "path": {
               "type": "string",
               "description": "Workspace-relative file path."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
             }
           },
           "required": [
@@ -521,20 +461,24 @@
       },
       {
         "name": "pairs_impact",
-        "displayName": "PAiRS: change impact (blast radius)",
+        "displayName": "PAiRS: impact",
         "toolReferenceName": "pairsImpact",
-        "modelDescription": "Transitive dependants (\"blast radius\") of a symbol: callers, readers, implementers, up to `depth` hops. Call BEFORE renaming/removing/changing a symbol. Fuzzy (name-only) dependants are marked. kinds slices by edge type ([\"CALLS\"] = callers only); includeTests:false drops test-only paths.",
+        "modelDescription": "Blast radius: transitive dependants (callers, readers, implementers) of a symbol, or of all symbols in a git diff (changes). Call BEFORE changing, renaming or removing code.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string",
-              "description": "Bare or qualified name."
+              "description": "Bare or qualified name. Omit when using changes."
             },
             "path": {
               "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
+              "description": "Prefer the definition in this file (path or suffix)."
+            },
+            "changes": {
+              "type": "string",
+              "description": "Instead of name: \"working\", \"staged\" or a git rev/range (\"main...HEAD\")."
             },
             "depth": {
               "type": "integer",
@@ -547,63 +491,6 @@
               "minimum": 1,
               "maximum": 200
             },
-            "includeTests": {
-              "type": "boolean",
-              "description": "Include dependants reached only via test files."
-            },
-            "kinds": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "CALLS",
-                  "READS",
-                  "WRITES",
-                  "IMPLEMENTS",
-                  "EXTENDS",
-                  "REFERENCES"
-                ]
-              },
-              "description": "Only these edge kinds, e.g. [\"READS\",\"WRITES\"]. Omit for all."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          },
-          "required": [
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "pairs_diff_impact",
-        "displayName": "PAiRS: impact of the current diff",
-        "toolReferenceName": "pairsDiffImpact",
-        "modelDescription": "Blast radius of the current git change in one merged walk: maps diff hunks to changed symbols, then their dependants (each listed once). Use instead of reading the diff and calling impact per function. Hunks outside any symbol are listed separately. Default: unstaged tree; rev for e.g. \"main...HEAD\".",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "rev": {
-              "type": "string",
-              "description": "Git revision/range, e.g. \"HEAD\" or \"main...HEAD\". Omit for working-tree changes."
-            },
-            "staged": {
-              "type": "boolean",
-              "description": "Diff the index instead (ignored when rev is set)."
-            },
-            "depth": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 6,
-              "description": "Hops from each changed symbol."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200
-            },
             "offset": {
               "type": "integer",
               "minimum": 0,
@@ -611,7 +498,7 @@
             },
             "includeTests": {
               "type": "boolean",
-              "description": "Include dependants reached only via test files."
+              "description": "false: drop test-only dependants."
             },
             "kinds": {
               "type": "array",
@@ -626,98 +513,16 @@
                   "REFERENCES"
                 ]
               },
-              "description": "Only these edge kinds. Omit for all."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          }
-        }
-      },
-      {
-        "name": "pairs_hierarchy",
-        "displayName": "PAiRS: inheritance hierarchy",
-        "toolReferenceName": "pairsHierarchy",
-        "modelDescription": "Type tree: ancestors (extends/implements) and descendants, `depth` hops each way. Use before changing a base class/interface. Narrower than impact.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Bare or qualified class/interface/trait name."
-            },
-            "path": {
-              "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
-            },
-            "depth": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 6,
-              "description": "Hops each direction."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          },
-          "required": [
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "pairs_class_diagram",
-        "displayName": "PAiRS: class diagram (Mermaid)",
-        "toolReferenceName": "pairsClassDiagram",
-        "modelDescription": "Mermaid classDiagram of types: members, inheritance, realization, composition/aggregation/association from field types. Give `name` (a type and its neighbours) and/or `path`.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Centre on this type (bare or qualified name)."
-            },
-            "path": {
-              "type": "string",
-              "description": "Only types in this directory or file."
-            },
-            "depth": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 6,
-              "description": "Hops from `name`."
-            },
-            "includeFuzzy": {
-              "type": "boolean",
-              "description": "Include name-match (unverified) edges."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "description": "Max types."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
+              "description": "Only these edge kinds; omit for all."
             }
           }
         }
       },
       {
         "name": "pairs_who_calls",
-        "displayName": "PAiRS: call graph (callers/callees)",
+        "displayName": "PAiRS: who calls",
         "toolReferenceName": "pairsWhoCalls",
-        "modelDescription": "Direct callers (or callees) of a function/method, one hop; cheaper than impact. includeTests:false hides test-file edges (footer says how many).",
+        "modelDescription": "Callers/callees of a function, one hop. depth>1: callers tree; from/to: call paths between two symbols.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -727,7 +532,7 @@
             },
             "path": {
               "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
+              "description": "Prefer the definition in this file (path or suffix)."
             },
             "direction": {
               "type": "string",
@@ -736,77 +541,32 @@
                 "callees"
               ]
             },
-            "includeFuzzy": {
-              "type": "boolean",
-              "description": "Include name-match (unverified) edges."
-            },
-            "includeTests": {
-              "type": "boolean",
-              "description": "Include edges from test files."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          },
-          "required": [
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "pairs_call_path",
-        "displayName": "PAiRS: call path / callers tree",
-        "toolReferenceName": "pairsCallPath",
-        "modelDescription": "Compact call tree: callers of `name` up to `depth` levels; with `from`, shortest call paths entry -> `name`. ~ = fuzzy.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Target function/method (bare or qualified)."
-            },
-            "path": {
-              "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
-            },
-            "from": {
-              "type": "string",
-              "description": "Entry symbol: list call paths from it to `name`. Omit for the callers tree."
-            },
-            "fromPath": {
-              "type": "string",
-              "description": "Prefer the `from` symbol defined in this file (path or suffix)."
-            },
             "depth": {
               "type": "integer",
               "minimum": 1,
               "maximum": 6,
-              "description": "Levels (callers tree) or max hops (paths)."
+              "description": "Tree levels; max hops for from/to (default 3)."
             },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "description": "Max tree nodes / paths."
+            "from": {
+              "type": "string",
+              "description": "Entry symbol: paths from it to name."
+            },
+            "to": {
+              "type": "string",
+              "description": "Target symbol: paths from name to it."
             },
             "includeFuzzy": {
               "type": "boolean",
-              "description": "Include name-match (unverified) edges."
+              "description": "Name-only edges (default: on for one hop, off for trees/paths)."
             },
             "includeTests": {
               "type": "boolean",
               "description": "Include edges from test files."
             },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             }
           },
           "required": [
@@ -816,9 +576,9 @@
       },
       {
         "name": "pairs_class_info",
-        "displayName": "PAiRS: class info (hierarchy, members, users)",
+        "displayName": "PAiRS: class info",
         "toolReferenceName": "pairsClassInfo",
-        "modelDescription": "A type in one call: bases, subtypes, members, users (by file). Use before changing a class/interface.",
+        "modelDescription": "A type in one call: bases, subtypes, members, users by file. Use before changing a class/interface.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -829,7 +589,7 @@
             },
             "path": {
               "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
+              "description": "Prefer the definition in this file (path or suffix)."
             },
             "depth": {
               "type": "integer",
@@ -846,10 +606,6 @@
               "minimum": 1,
               "maximum": 100,
               "description": "Max rows per section."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
             }
           },
           "required": [
@@ -859,9 +615,9 @@
       },
       {
         "name": "pairs_file_deps",
-        "displayName": "PAiRS: file dependencies",
+        "displayName": "PAiRS: file deps",
         "toolReferenceName": "pairsFileDeps",
-        "modelDescription": "File-level dependencies: importers (what breaks if this file changes or moves) or imports. Use before moving/deleting a file.",
+        "modelDescription": "Files importing this file (what breaks if it moves/changes), or its imports. Use before moving/deleting a file.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -885,10 +641,6 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
             }
           },
           "required": [
@@ -898,9 +650,9 @@
       },
       {
         "name": "pairs_module_map",
-        "displayName": "PAiRS: module map (subsystems)",
+        "displayName": "PAiRS: module map",
         "toolReferenceName": "pairsModuleMap",
-        "modelDescription": "Directory-level architecture: subsystems, module cycles, dependency layers, fan-in/out, and drift between folder layout and real dependencies. Use for \"where does this belong\", \"what is safe to change\", big refactors. boundary drills into one edge.",
+        "modelDescription": "Directory-level architecture: subsystems, cycles, layers, fan-in/out, folder-vs-dependency drift. For \"where does this belong\" and big refactors.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -915,7 +667,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 20,
-              "description": "Collapse modules to N leading path segments (large monorepos)."
+              "description": "Group modules by N leading path segments."
             },
             "resolution": {
               "type": "number",
@@ -925,102 +677,16 @@
             },
             "boundary": {
               "type": "string",
-              "description": "\"<from module> -> <to module>\" (keys from a plain call): the target symbols the source uses, with sites."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
+              "description": "\"<from> -> <to>\" module keys: the symbols one module uses from the other."
             }
           }
-        }
-      },
-      {
-        "name": "pairs_analyze",
-        "displayName": "PAiRS: analyze (dead code, cycles, hotspots)",
-        "toolReferenceName": "pairsAnalyze",
-        "modelDescription": "Workspace analyses by `kind`: dead_code (unreferenced), fan_out (most calls out), cycles (module/type), test_gap (untested exports), anti_patterns (god class, long method, hubs...), risk (modules by churn, tests, cycles, anti-patterns).",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "dead_code",
-                "fan_out",
-                "cycles",
-                "test_gap",
-                "anti_patterns",
-                "risk"
-              ]
-            },
-            "scope": {
-              "type": "string",
-              "enum": [
-                "module",
-                "type"
-              ],
-              "description": "cycles only."
-            },
-            "pathPrefix": {
-              "type": "string",
-              "description": "Only files under this directory."
-            },
-            "excludePath": {
-              "type": "string",
-              "description": "Skip files under this directory."
-            },
-            "includeExported": {
-              "type": "boolean",
-              "description": "dead_code: also exported symbols."
-            },
-            "patterns": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "god_class",
-                  "long_method",
-                  "long_params",
-                  "type_cycle",
-                  "deep_inheritance",
-                  "hub",
-                  "feature_envy",
-                  "data_class",
-                  "refused_bequest"
-                ]
-              },
-              "description": "anti_patterns: only these."
-            },
-            "includeFuzzy": {
-              "type": "boolean",
-              "description": "anti_patterns: include fuzzy edges."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
-            "offset": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "Skip this many results (paging)."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          },
-          "required": [
-            "kind"
-          ]
         }
       },
       {
         "name": "pairs_rename_symbol",
         "displayName": "PAiRS: rename symbol",
         "toolReferenceName": "pairsRenameSymbol",
-        "modelDescription": "Rename a symbol and all its reference sites in one pass. Aborts without writing if any site cannot be matched safely or is fuzzy (unless includeFuzzy). No undo log: revert via VCS.",
+        "modelDescription": "Rename a symbol and all its references in one pass; aborts without writing if any site is unsafe or fuzzy (unless includeFuzzy). Revert via VCS.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -1035,15 +701,11 @@
             },
             "path": {
               "type": "string",
-              "description": "Prefer the symbol defined in this file (path or suffix)."
+              "description": "Prefer the definition in this file (path or suffix)."
             },
             "includeFuzzy": {
               "type": "boolean",
-              "description": "Also rename name-only (fuzzy) sites; may hit unrelated same-named symbols."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
+              "description": "Also rename fuzzy (name-only) sites; may hit unrelated symbols."
             }
           },
           "required": [
@@ -1054,19 +716,16 @@
       },
       {
         "name": "pairs_grep_symbols",
-        "displayName": "PAiRS: search symbols by regex",
+        "displayName": "PAiRS: grep symbols",
         "toolReferenceName": "pairsGrepSymbols",
-        "modelDescription": "Substring or regex search over symbol names, qualified names, signatures and docs; returns file:line citations, not file contents. Use when the exact name is unknown.",
+        "modelDescription": "Regex search over symbol names, signatures and docs; returns file:line hits. Use when the exact name is unknown.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
           "properties": {
             "pattern": {
               "type": "string",
-              "description": "Substring, or regex when isRegex."
-            },
-            "isRegex": {
-              "type": "boolean"
+              "description": "Case-insensitive regex (invalid = literal)."
             },
             "kinds": {
               "type": "array",
@@ -1100,61 +759,11 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
             }
           },
           "required": [
             "pattern"
           ]
-        }
-      },
-      {
-        "name": "pairs_brief",
-        "displayName": "PAiRS: workspace brief (orientation)",
-        "toolReferenceName": "pairsBrief",
-        "modelDescription": "Workspace orientation in one call: languages, subsystems, entry points, cycles. Call ONCE per session.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          }
-        }
-      },
-      {
-        "name": "pairs_context_pack",
-        "displayName": "PAiRS: context pack (bundle)",
-        "toolReferenceName": "pairsContextPack",
-        "modelDescription": "One call bundling a symbol's or file's definition, callers, callees, type hierarchy and module deps. Use instead of several separate calls.",
-        "canBeReferencedInPrompt": true,
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Symbol name. Give this or `path`."
-            },
-            "path": {
-              "type": "string",
-              "description": "Workspace-relative file path. Give this or `name`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 50,
-              "description": "Max items per section."
-            },
-            "workspaceFolder": {
-              "type": "string",
-              "description": "Workspace folder name when several are open; default first."
-            }
-          }
         }
       }
     ]
@@ -1180,7 +789,6 @@
     "unlink-cli": "node scripts/unlink-cli.mjs"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.31.0",
     "@types/node": "^22.20.1",
     "@types/vscode": "^1.101.0",
     "@vscode/test-cli": "^0.0.15",
@@ -1197,7 +805,6 @@
     "typescript-eslint": "^8.64.0",
     "vitest": "^4.1.11",
     "web-tree-sitter": "^0.25.10",
-    "zod": "^3.23.0",
-    "zod-to-json-schema": "^3.25.2"
+    "zod": "^3.23.0"
   }
 }

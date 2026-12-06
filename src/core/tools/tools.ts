@@ -2,109 +2,73 @@
  * Tool contracts for PAiRS's code-graph retrieval surface.
  *
  * One zod schema per tool; the VS Code Language Model Tools (Copilot) derive
- * their JSON schema from here via scripts/sync-lm-tools.mjs, so the contract
- * can't drift from what's actually registered.
+ * their JSON schema from here (adapters/vscode/lmManifest.ts, written into
+ * package.json by scripts/sync-lm-tools.mjs), so the contract can't drift from
+ * what's actually registered. `agent: false` tools are CLI-only.
  *
  * Descriptions and field docs are shipped with every Copilot request: keep
  * them to what an agent needs to pick the tool and set a parameter.
  *
- * Trimmed from vendor/reference-indexer/src/mcp/tools.ts: no memory tools, no
- * embedding-dependent tools (`find_duplicates`, semantic `code_search`). Every
- * tool here maps to a method that already exists on CodeStore or to
- * core/analyze/impact.
+ * Every tool maps to CodeStore methods and core/analyze; merged tools keep
+ * their old names as CLI aliases (adapters/cli/args.ts CLI_ALIASES).
  */
 
 import { z } from 'zod';
-import { CODE_LANGS, SYMBOL_KINDS } from '../indexer/types';
+import { SYMBOL_KINDS } from '../indexer/types';
 import { IMPACT_EDGE_KINDS } from '../analyze/impact';
 
 const symbolKind = z.enum(SYMBOL_KINDS as [string, ...string[]]);
-const codeLang = z.enum(CODE_LANGS as [string, ...string[]]);
 const offset = z.number().int().min(0).default(0).describe('Skip this many results (paging).');
-const pathHint = z.string().optional().describe('Prefer the symbol defined in this file (path or suffix).');
-const workspaceFolder = z.string().optional().describe('Workspace folder name when several are open; default first.');
+const pathHint = z.string().optional().describe('Prefer the definition in this file (path or suffix).');
 
 export const codeToolSchemas = {
   find_symbol: {
+    agent: true,
     description:
-      'Locate a symbol definition by bare or qualified name, workspace-wide (file:line, kind, signature). ' +
-      'Use instead of grep/Read. preview:true adds doc + first body lines. Ambiguous names list candidates.',
+      'Find a symbol by bare/qualified name: file:line, kind, signature, doc, first body lines. ' +
+      'full:true: whole declaration + members. Use instead of grep/Read.',
     input: z.object({
-      name: z.string().min(1).describe('Bare or qualified name, e.g. "login" or "AuthService::login".'),
+      name: z.string().min(1).describe('Bare or qualified, e.g. "Auth::login".'),
+      path: pathHint,
       kinds: z.array(symbolKind).optional().describe('Restrict to these kinds.'),
-      langs: z.array(codeLang).optional(),
+      full: z.boolean().default(false).describe('Whole declaration of one symbol, with members.'),
+      preview: z.boolean().default(true).describe('Doc and first body lines per hit.'),
       limit: z.number().int().min(1).max(50).default(20),
       offset,
-      preview: z.boolean().default(false).describe('Include doc and first body lines per hit.'),
-      workspaceFolder,
-    }),
-  },
-
-  get_symbol: {
-    description: "Full declaration of a symbol: signature, doc, body excerpt, members. Use instead of Read for a symbol's shape.",
-    input: z.object({
-      name: z.string().min(1).describe('Bare or qualified name.'),
-      path: pathHint,
-      includeMembers: z.boolean().default(true).describe('List members of a type/impl.'),
-      workspaceFolder,
     }),
   },
 
   outline: {
+    agent: true,
     description: "Symbols of one file with signatures and line numbers, in order. Use instead of Read to see a file's shape.",
     input: z.object({
       path: z.string().min(1).describe('Workspace-relative file path.'),
-      workspaceFolder,
     }),
   },
 
   impact: {
+    agent: true,
     description:
-      'Transitive dependants ("blast radius") of a symbol: callers, readers, implementers, up to `depth` hops. ' +
-      'Call BEFORE renaming/removing/changing a symbol. Fuzzy (name-only) dependants are marked. ' +
-      'kinds slices by edge type (["CALLS"] = callers only); includeTests:false drops test-only paths.',
+      'Blast radius: transitive dependants (callers, readers, implementers) of a symbol, or of all symbols in a ' +
+      'git diff (changes). Call BEFORE changing, renaming or removing code.',
     input: z.object({
-      name: z.string().min(1).describe('Bare or qualified name.'),
+      name: z.string().min(1).optional().describe('Bare or qualified name. Omit when using changes.'),
       path: pathHint,
+      changes: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Instead of name: "working", "staged" or a git rev/range ("main...HEAD").'),
       depth: z.number().int().min(1).max(6).default(3).describe('Hops to walk.'),
       limit: z.number().int().min(1).max(200).default(25),
-      includeTests: z.boolean().default(true).describe('Include dependants reached only via test files.'),
-      kinds: z.array(z.enum(IMPACT_EDGE_KINDS)).optional().describe('Only these edge kinds, e.g. ["READS","WRITES"]. Omit for all.'),
-      workspaceFolder,
-    }),
-  },
-
-  diff_impact: {
-    description:
-      'Blast radius of the current git change in one merged walk: maps diff hunks to changed symbols, then their dependants ' +
-      '(each listed once). Use instead of reading the diff and calling impact per function. ' +
-      'Hunks outside any symbol are listed separately. Default: unstaged tree; rev for e.g. "main...HEAD".',
-    input: z.object({
-      rev: z.string().optional().describe('Git revision/range, e.g. "HEAD" or "main...HEAD". Omit for working-tree changes.'),
-      staged: z.boolean().default(false).describe('Diff the index instead (ignored when rev is set).'),
-      depth: z.number().int().min(1).max(6).default(3).describe('Hops from each changed symbol.'),
-      limit: z.number().int().min(1).max(200).default(25),
       offset,
-      includeTests: z.boolean().default(true).describe('Include dependants reached only via test files.'),
-      kinds: z.array(z.enum(IMPACT_EDGE_KINDS)).optional().describe('Only these edge kinds. Omit for all.'),
-      workspaceFolder,
-    }),
-  },
-
-  hierarchy: {
-    description:
-      'Type tree: ancestors (extends/implements) and descendants, `depth` hops each way. ' +
-      'Use before changing a base class/interface. Narrower than impact.',
-    input: z.object({
-      name: z.string().min(1).describe('Bare or qualified class/interface/trait name.'),
-      path: pathHint,
-      depth: z.number().int().min(1).max(6).default(3).describe('Hops each direction.'),
-      limit: z.number().int().min(1).max(200).default(25),
-      workspaceFolder,
+      includeTests: z.boolean().default(true).describe('false: drop test-only dependants.'),
+      kinds: z.array(z.enum(IMPACT_EDGE_KINDS)).optional().describe('Only these edge kinds; omit for all.'),
     }),
   },
 
   class_diagram: {
+    agent: false,
     description:
       'Mermaid classDiagram of types: members, inheritance, realization, composition/aggregation/association from field types. ' +
       'Give `name` (a type and its neighbours) and/or `path`.',
@@ -114,84 +78,69 @@ export const codeToolSchemas = {
       depth: z.number().int().min(1).max(6).default(1).describe('Hops from `name`.'),
       includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
       limit: z.number().int().min(1).max(200).default(30).describe('Max types.'),
-      workspaceFolder,
     }),
   },
 
   who_calls: {
+    agent: true,
     description:
-      'Direct callers (or callees) of a function/method, one hop; cheaper than impact. ' +
-      'includeTests:false hides test-file edges (footer says how many).',
+      'Callers/callees of a function, one hop. depth>1: callers tree; from/to: call paths between two symbols.',
     input: z.object({
       name: z.string().min(1),
       path: pathHint,
       direction: z.enum(['callers', 'callees']).default('callers'),
-      includeFuzzy: z.boolean().default(true).describe('Include name-match (unverified) edges.'),
+      depth: z.number().int().min(1).max(6).optional().describe('Tree levels; max hops for from/to (default 3).'),
+      from: z.string().min(1).optional().describe('Entry symbol: paths from it to name.'),
+      to: z.string().min(1).optional().describe('Target symbol: paths from name to it.'),
+      includeFuzzy: z.boolean().optional().describe('Name-only edges (default: on for one hop, off for trees/paths).'),
       includeTests: z.boolean().default(true).describe('Include edges from test files.'),
-      limit: z.number().int().min(1).max(100).default(20),
-      workspaceFolder,
-    }),
-  },
-
-  call_path: {
-    description:
-      'Compact call tree: callers of `name` up to `depth` levels; with `from`, shortest call paths entry -> `name`. ~ = fuzzy.',
-    input: z.object({
-      name: z.string().min(1).describe('Target function/method (bare or qualified).'),
-      path: pathHint,
-      from: z.string().min(1).optional().describe('Entry symbol: list call paths from it to `name`. Omit for the callers tree.'),
-      fromPath: z.string().optional().describe('Prefer the `from` symbol defined in this file (path or suffix).'),
-      depth: z.number().int().min(1).max(6).default(3).describe('Levels (callers tree) or max hops (paths).'),
-      limit: z.number().int().min(1).max(200).default(30).describe('Max tree nodes / paths.'),
-      includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
-      includeTests: z.boolean().default(true).describe('Include edges from test files.'),
-      workspaceFolder,
+      limit: z.number().int().min(1).max(200).default(20),
     }),
   },
 
   class_info: {
-    description: 'A type in one call: bases, subtypes, members, users (by file). Use before changing a class/interface.',
+    agent: true,
+    description:
+      'A type in one call: bases, subtypes, members, users by file. Use before changing a class/interface.',
     input: z.object({
       name: z.string().min(1).describe('Bare or qualified class/interface/struct/trait name.'),
       path: pathHint,
       depth: z.number().int().min(1).max(6).default(2).describe('Hops for ancestors/subtypes.'),
       includeFuzzy: z.boolean().default(false).describe('Include name-match (unverified) edges.'),
       limit: z.number().int().min(1).max(100).default(15).describe('Max rows per section.'),
-      workspaceFolder,
     }),
   },
 
   file_deps: {
+    agent: true,
     description:
-      'File-level dependencies: importers (what breaks if this file changes or moves) or imports. ' +
-      'Use before moving/deleting a file.',
+      'Files importing this file (what breaks if it moves/changes), or its imports. Use before moving/deleting a file.',
     input: z.object({
       path: z.string().min(1).describe('Workspace-relative file path.'),
       direction: z.enum(['importers', 'imports']).default('importers'),
       transitive: z.boolean().default(false).describe('Walk up to 5 hops; results carry depth.'),
       limit: z.number().int().min(1).max(200).default(25),
-      workspaceFolder,
     }),
   },
 
   module_map: {
+    agent: true,
     description:
-      'Directory-level architecture: subsystems, module cycles, dependency layers, fan-in/out, and drift between ' +
-      'folder layout and real dependencies. Use for "where does this belong", "what is safe to change", big refactors. ' +
-      'boundary drills into one edge.',
+      'Directory-level architecture: subsystems, cycles, layers, fan-in/out, folder-vs-dependency drift. ' +
+      'For "where does this belong" and big refactors.',
     input: z.object({
       limit: z.number().int().min(1).max(100).default(20).describe('Max items per list (drift edges, cycles).'),
-      depth: z.number().int().min(1).max(20).optional().describe('Collapse modules to N leading path segments (large monorepos).'),
+      depth: z.number().int().min(1).max(20).optional().describe('Group modules by N leading path segments.'),
       resolution: z.number().min(0.1).max(10).default(1).describe('Louvain resolution: >1 more/smaller subsystems.'),
       boundary: z
         .string()
         .optional()
-        .describe('"<from module> -> <to module>" (keys from a plain call): the target symbols the source uses, with sites.'),
-      workspaceFolder,
+        .describe('"<from> -> <to>" module keys: the symbols one module uses from the other.'),
     }),
   },
 
   analyze: {
+    agent: false,
     description:
       'Workspace analyses by `kind`: dead_code (unreferenced), fan_out (most calls out), ' +
       'cycles (module/type), test_gap (untested exports), anti_patterns (god class, long method, hubs...), ' +
@@ -206,46 +155,43 @@ export const codeToolSchemas = {
       includeFuzzy: z.boolean().optional().describe('anti_patterns: include fuzzy edges.'),
       limit: z.number().int().min(1).max(100).default(20),
       offset,
-      workspaceFolder,
     }),
   },
 
   rename_symbol: {
+    agent: true,
     description:
-      'Rename a symbol and all its reference sites in one pass. Aborts without writing if any site cannot be matched ' +
-      'safely or is fuzzy (unless includeFuzzy). No undo log: revert via VCS.',
+      'Rename a symbol and all its references in one pass; aborts without writing if any site is unsafe or fuzzy ' +
+      '(unless includeFuzzy). Revert via VCS.',
     input: z.object({
       name: z.string().min(1).describe('Bare or qualified name.'),
       newName: z.string().min(1).describe('New bare identifier.'),
       path: pathHint,
-      includeFuzzy: z.boolean().optional().describe('Also rename name-only (fuzzy) sites; may hit unrelated same-named symbols.'),
-      workspaceFolder,
+      includeFuzzy: z.boolean().optional().describe('Also rename fuzzy (name-only) sites; may hit unrelated symbols.'),
     }),
   },
 
   grep_symbols: {
+    agent: true,
     description:
-      'Substring or regex search over symbol names, qualified names, signatures and docs; returns file:line citations, ' +
-      'not file contents. Use when the exact name is unknown.',
+      'Regex search over symbol names, signatures and docs; returns file:line hits. Use when the exact name is unknown.',
     input: z.object({
-      pattern: z.string().min(1).describe('Substring, or regex when isRegex.'),
-      isRegex: z.boolean().default(false),
+      pattern: z.string().min(1).describe('Case-insensitive regex (invalid = literal).'),
       kinds: z.array(symbolKind).optional().describe('Restrict to these kinds.'),
       pathPrefix: z.string().optional().describe('Only files under this directory.'),
       limit: z.number().int().min(1).max(100).default(20),
-      workspaceFolder,
     }),
   },
 
   brief: {
+    agent: false,
     description:
       'Workspace orientation in one call: languages, subsystems, entry points, cycles. Call ONCE per session.',
-    input: z.object({
-      workspaceFolder,
-    }),
+    input: z.object({}),
   },
 
   context_pack: {
+    agent: false,
     description:
       "One call bundling a symbol's or file's definition, callers, callees, type hierarchy and module deps. " +
       'Use instead of several separate calls.',
@@ -253,11 +199,20 @@ export const codeToolSchemas = {
       name: z.string().min(1).optional().describe('Symbol name. Give this or `path`.'),
       path: z.string().min(1).optional().describe('Workspace-relative file path. Give this or `name`.'),
       limit: z.number().int().min(1).max(50).default(10).describe('Max items per section.'),
-      workspaceFolder,
     }),
   },
 } as const;
 
 export type CodeToolName = keyof typeof codeToolSchemas;
+
+/**
+ * Tools registered as Copilot Language Model Tools (`agent: true`). Every
+ * agent tool's description and schema ship with every Copilot request, so a
+ * tool is only an agent tool when agents actually call it; the rest stay CLI
+ * commands. The LM manifest, `pairs.disabledTools` and the skill derive from this.
+ */
+export const AGENT_TOOL_NAMES: readonly CodeToolName[] = (Object.keys(codeToolSchemas) as CodeToolName[]).filter(
+  (n) => codeToolSchemas[n].agent
+);
 export type CodeToolInput<T extends CodeToolName> = z.infer<(typeof codeToolSchemas)[T]['input']>;
 export type CodeToolArgs<T extends CodeToolName> = z.input<(typeof codeToolSchemas)[T]['input']>;

@@ -12,16 +12,10 @@ import { codeToolSchemas, type CodeToolName } from '../../core/tools/tools';
 
 /** CLI positionals → tool input fields, per tool, in order. */
 export const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
-  find_symbol: ['name'],
-  get_symbol: ['name', 'path'],
+  find_symbol: ['name', 'path'],
   outline: ['path'],
   impact: ['name', 'path', 'depth', 'includeTests'],
-  // No positional `rev`: it is optional and every other field is a flag, so a
-  // bare `pairs diff_impact` must mean "the working tree", not a missing arg.
-  diff_impact: [],
-  hierarchy: ['name', 'path', 'depth'],
   class_diagram: ['name', 'path', 'depth'],
-  call_path: ['name', 'from', 'depth'],
   class_info: ['name', 'path', 'depth'],
   who_calls: ['name', 'direction', 'path', 'includeTests'],
   file_deps: ['path', 'direction'],
@@ -36,10 +30,76 @@ export const TOOL_ARG_SPECS: Record<CodeToolName, string[]> = {
   brief: [],
 };
 
-/** Short flag names accepted in addition to the schema field names. */
-const FLAG_ALIASES: Record<string, string> = { kind: 'kinds', lang: 'langs', regex: 'isRegex' };
+/**
+ * CLI-only names kept for tools that were merged into another (projects have
+ * hooks and docs naming them). `pairs <alias> ...` runs `tool`.
+ */
+export interface CliAlias {
+  tool: CodeToolName;
+  /** Positionals, when they differ from the tool's. */
+  positionals?: string[];
+  /** Fields set unless given on the command line. */
+  defaults?: Record<string, unknown>;
+  /** Rewrites alias-only flags into the tool's flags before parsing. */
+  rewrite?: (argv: readonly string[]) => string[];
+  /** Retired boolean flags still accepted (and ignored) for old scripts. */
+  ignore?: string[];
+}
 
-export type ParsedToolArgs = { ok: true; raw: Record<string, unknown> } | { ok: false; error: string };
+/**
+ * diff_impact's `--rev X` / `--staged` → impact's `--changes`. `--rev` wins
+ * over `--staged`, as it did in diff_impact; `--staged false` / `--no-staged` mean unstaged.
+ */
+function rewriteDiffImpactArgs(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  let rev: string | undefined;
+  let staged = false;
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i]!;
+    const m = /^--(rev|staged|no-?staged)(?:=(.*))?$/i.exec(tok);
+    if (!m) {
+      out.push(tok);
+      continue;
+    }
+    const flag = m[1]!.toLowerCase();
+    if (flag === 'rev') {
+      rev = m[2] ?? argv[++i];
+      if (rev === undefined) return [...out, '--changes'];
+    } else if (flag === 'staged') {
+      const v = m[2] ?? (argv[i + 1] !== undefined && parseBool(argv[i + 1]!) !== undefined ? argv[++i] : 'true');
+      staged = parseBool(v!) ?? true;
+    } else staged = false;
+  }
+  const changes = rev ?? (staged ? 'staged' : undefined);
+  return changes === undefined ? out : [...out, '--changes', changes];
+}
+
+export const CLI_ALIASES: Record<string, CliAlias> = {
+  hierarchy: { tool: 'class_info', positionals: ['name', 'path', 'depth'] },
+  // No positionals: a bare `pairs diff_impact` means "the working tree".
+  diff_impact: { tool: 'impact', positionals: [], defaults: { changes: 'working' }, rewrite: rewriteDiffImpactArgs },
+  call_path: { tool: 'who_calls', positionals: ['name', 'from', 'depth'], defaults: { depth: 3 } },
+  get_symbol: { tool: 'find_symbol', positionals: ['name', 'path'], defaults: { full: true }, ignore: ['includeMembers'] },
+};
+
+/** Retired boolean flags a tool still accepts and ignores (agents and hooks pass them). */
+const IGNORED_FLAGS: Partial<Record<CodeToolName, string[]>> = {
+  // The pattern is always a regex now.
+  grep_symbols: ['regex', 'isRegex'],
+};
+
+/** The tool a command runs (itself, or an alias's target), or undefined for a non-tool command. */
+export function resolveTool(command: string | undefined): { tool: CodeToolName; alias?: CliAlias } | undefined {
+  if (command === undefined) return undefined;
+  if (Object.prototype.hasOwnProperty.call(codeToolSchemas, command)) return { tool: command as CodeToolName };
+  const alias = Object.prototype.hasOwnProperty.call(CLI_ALIASES, command) ? CLI_ALIASES[command] : undefined;
+  return alias ? { tool: alias.tool, alias } : undefined;
+}
+
+/** Short flag names accepted in addition to the schema field names. */
+const FLAG_ALIASES: Record<string, string> = { kind: 'kinds', rev: 'changes' };
+
+export type ParsedToolArgs = { ok: true; tool: CodeToolName; raw: Record<string, unknown> } | { ok: false; error: string };
 
 // -- Schema introspection ---------------------------------------------------------------
 
@@ -197,9 +257,14 @@ export function wantsHelp(argv: readonly string[]): boolean {
   return argv.includes('--help') || argv.includes('-h');
 }
 
-export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): ParsedToolArgs {
+/** Parses a tool's (or alias's) argv into the tool's raw input; `raw` is validated but not defaulted. */
+export function parseToolArgs(command: string, inputArgv: readonly string[]): ParsedToolArgs {
+  const resolved = resolveTool(command);
+  if (!resolved) return { ok: false, error: `Unknown command "${command}".` };
+  const { tool, alias } = resolved;
+  const argv = alias?.rewrite ? alias.rewrite(inputArgv) : inputArgv;
   const fields = toolFields(tool);
-  const spec = TOOL_ARG_SPECS[tool];
+  const spec = alias?.positionals ?? TOOL_ARG_SPECS[tool];
   const raw: Record<string, unknown> = {};
   const positionals: string[] = [];
 
@@ -212,7 +277,7 @@ export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): Pars
     } else raw[f.name] = c.value;
     return undefined;
   };
-  const fail = (msg: string): ParsedToolArgs => ({ ok: false, error: `${tool}: ${msg}` });
+  const fail = (msg: string): ParsedToolArgs => ({ ok: false, error: `${command}: ${msg}` });
 
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]!;
@@ -227,6 +292,11 @@ export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): Pars
     const eq = tok.indexOf('=');
     const flag = eq === -1 ? tok.slice(2) : tok.slice(2, eq);
     const inline = eq === -1 ? undefined : tok.slice(eq + 1);
+    const bare = norm(flag.replace(/^no[-_]?(?=.)/i, ''));
+    if ([...(alias?.ignore ?? []), ...(IGNORED_FLAGS[tool] ?? [])].some((x) => norm(x) === bare || norm(x) === norm(flag))) {
+      if (inline === undefined && argv[i + 1] !== undefined && parseBool(argv[i + 1]!) !== undefined) i++;
+      continue;
+    }
     let f = findField(fields, flag);
     let negated = false;
     if (!f && /^no[-_]?./i.test(flag)) {
@@ -236,7 +306,7 @@ export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): Pars
         negated = true;
       }
     }
-    if (!f) return { ok: false, error: `Unknown flag --${flag} for ${tool}. Flags: ${flagList(fields)}` };
+    if (!f) return { ok: false, error: `Unknown flag --${flag} for ${command}. Flags: ${flagList(fields)}` };
 
     if (f.type === 'boolean' && !f.array) {
       if (negated) {
@@ -296,11 +366,13 @@ export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): Pars
     const name = slots[i];
     if (name === undefined) {
       const takes = spec.length > 0 ? spec.map((n) => `<${n}>`).join(' ') : 'no positional arguments';
-      return fail(`unexpected argument "${rest[i]}" (takes ${takes}; other fields are flags, see pairs ${tool} --help)`);
+      return fail(`unexpected argument "${rest[i]}" (takes ${takes}; other fields are flags, see pairs ${command} --help)`);
     }
     const err = assign(fields.find((x) => x.name === name)!, rest[i]!);
     if (err) return fail(err);
   }
+
+  for (const [k, v] of Object.entries(alias?.defaults ?? {})) if (!(k in raw)) raw[k] = v;
 
   const parsed = codeToolSchemas[tool].input.safeParse(raw);
   if (!parsed.success) {
@@ -318,7 +390,7 @@ export function parseToolArgs(tool: CodeToolName, argv: readonly string[]): Pars
     });
     return fail(msgs.join('; '));
   }
-  return { ok: true, raw };
+  return { ok: true, tool, raw };
 }
 
 // -- Help --------------------------------------------------------------------------------------
@@ -334,17 +406,24 @@ function typeLabel(f: FieldInfo): string {
   return f.array ? `list<${t}>` : t;
 }
 
-/** Compact `pairs <tool> --help`: synopsis, description, one line per flag. */
-export function toolHelp(tool: CodeToolName): string {
+/** Compact `pairs <tool> --help`: synopsis, description, one line per flag. Aliases show their target's flags. */
+export function toolHelp(command: string): string {
+  const resolved = resolveTool(command);
+  if (!resolved) return commandList();
+  const { tool, alias } = resolved;
   const fields = toolFields(tool);
-  const spec = TOOL_ARG_SPECS[tool];
+  const spec = alias?.positionals ?? TOOL_ARG_SPECS[tool];
   const synopsis = spec
     .map((n) => {
       const f = fields.find((x) => x.name === n)!;
       return f.optional ? `[${n}]` : `<${n}>`;
     })
     .join(' ');
-  const lines = [`Usage: pairs ${tool}${synopsis ? ` ${synopsis}` : ''} [--flag value ...] [--json|--pretty]`, codeToolSchemas[tool].description, 'Flags:'];
+  const lines = [
+    `Usage: pairs ${command}${synopsis ? ` ${synopsis}` : ''} [--flag value ...]`,
+    alias ? `Alias of ${tool}: ${codeToolSchemas[tool].description}` : codeToolSchemas[tool].description,
+    'Flags:',
+  ];
   const aliasOf = (f: FieldInfo): string[] =>
     Object.entries(FLAG_ALIASES)
       .filter(([k, v]) => v === f.name && !fields.some((x) => x.name === k))
@@ -369,11 +448,13 @@ const firstSentence = (s: string): string => /^.*?[.!?](?=\s|$)/.exec(s)?.[0] ??
 export function commandList(): string {
   const names = Object.keys(codeToolSchemas) as CodeToolName[];
   const w = Math.max(...names.map((n) => n.length), 12);
-  const lines = ['Usage: pairs <command> [args] [--flags] [--json|--pretty] [--root <dir>] [--no-refresh]', '', 'Code tools:'];
+  const lines = ['Usage: pairs <command> [args] [--flags] [--root <dir>] [--no-refresh]', '', 'Code tools:'];
   for (const n of names) lines.push(`  ${n.padEnd(w)}  ${firstSentence(codeToolSchemas[n].description)}`);
   lines.push(
     '',
-    'Other: index [--rebuild], watch, stats, coverage [path] [--status none,uncertain] [--exported-only] [--depth N] [--limit N], mcp [--root <dir>], setup claude, query <sql>, files [pattern] [--paths], read <path> [start] [end]',
+    `Aliases: ${Object.entries(CLI_ALIASES).map(([a, x]) => `${a} → ${x.tool}`).join(', ')}`,
+    'Other: index [--rebuild], watch, stats, coverage [path] [--status none,uncertain] [--exported-only] [--depth N] [--limit N], setup claude, query <sql>, files [pattern] [--paths], read <path> [start] [end]',
+    'Code tools answer in prose; --json (compact) / --pretty (indented) apply to stats, coverage, query and files.',
     'Run `pairs <command> --help` for a tool\'s flags (every input field is a --flag).'
   );
   return lines.join('\n');

@@ -38,14 +38,14 @@ import type { CodeStore } from '../../store/graph/codeStore';
 import type { Indexer } from '../../core/indexer/codeIndexer';
 import type { IndexStats } from '../../core/indexer/types';
 import { moduleMap } from '../../core/analyze/moduleMap';
-import { moduleMapHtml } from '../../core/analyze/moduleMapHtml';
 import { renderCoverage, staticCoverage } from '../../core/analyze/coverage';
+import { moduleMapHtml } from '../../core/analyze/moduleMapHtml';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { withIndexLock } from '../../platform/indexLock';
 import { ensurePairsDir, markRefreshed, startHeartbeat } from '../../platform/pairsDir';
 import { gitWorktreeInfo } from '../../platform/workspaceRoot';
-import { codeToolSchemas } from '../../core/tools/tools';
+import { AGENT_TOOL_NAMES, codeToolSchemas } from '../../core/tools/tools';
 import type { CodeToolInput, CodeToolName } from '../../core/tools/tools';
 import { registerCallerLens } from './callerLens';
 import { ensureCliLinked } from './cliLink';
@@ -54,11 +54,12 @@ import { registerInsightHover } from './hover';
 import { LIVE_COMMANDS, registerLiveView } from './liveView';
 import { registerRelationsView } from './relationsView';
 import { writeSkillFiles, type SkillLocation } from './skills';
+import { routeToFolder } from './folderRouting';
 
 interface Workspace {
   root: string;
   /** The vscode.WorkspaceFolder's name — used to target this workspace from a
-   * command's quick-pick and from a tool's `workspaceFolder` input. */
+   * command's quick-pick; tool calls are routed by path (./folderRouting). */
   name: string;
   pairsDir: string;
   store: CodeStore;
@@ -280,7 +281,7 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
   const byFolder = new Map<string, ReturnType<typeof createExecutors>>();
   for (const ws of workspaces) {
     /**
-     * Preview reader for find_symbol/get_symbol. Size-capped so a generated or
+     * Preview reader for find_symbol. Size-capped so a generated or
      * minified file can't cost megabytes to produce a three-line excerpt, and
      * null on any failure — a preview is an optimisation and must never be a
      * reason for the tool itself to fail.
@@ -294,7 +295,7 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
         return null;
       }
     };
-    // diff_impact needs git; the pure core must not shell out itself, so the
+    // impact `changes` needs git; the pure core must not shell out itself, so the
     // adapter injects it here exactly as the CLI does.
     byFolder.set(
       ws.name,
@@ -308,7 +309,7 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
           // `git diff` honours repo-local config (e.g. core.fsmonitor) that can
           // run arbitrary commands, so it must not run in an untrusted folder.
           if (!vscode.workspace.isTrusted) {
-            throw new Error('diff_impact runs git in the workspace; trust this workspace (Workspaces: Manage Workspace Trust) to use it.');
+            throw new Error('impact `changes` runs git in the workspace; trust this workspace (Workspaces: Manage Workspace Trust) to use it.');
           }
           return collectDiffHunks(ws.root, src);
         },
@@ -322,30 +323,23 @@ function buildExecutorsByFolder(workspaces: Workspace[]): Map<string, ReturnType
  * Each `pairs_<name>` tool is registered exactly once (vscode.lm.registerTool
  * allows only one registration per name), regardless of how many workspace
  * folders are open. Dispatch to the right folder's executor happens inside
- * the single invoke() via the tool's optional `workspaceFolder` input,
+ * the single invoke() by the call's `path`/`pathPrefix` (./folderRouting),
  * defaulting to the first/only open folder to match the single-root behavior.
  */
 export function registerLmTools(workspaces: Workspace[]): vscode.Disposable[] {
   const executorsByFolder = buildExecutorsByFolder(workspaces);
   const disabled = new Set(vscode.workspace.getConfiguration('pairs').get<string[]>('disabledTools', []));
   const disposables: vscode.Disposable[] = [];
-  for (const [name, schema] of Object.entries(codeToolSchemas)) {
-    if (disabled.has(name)) continue;
-    const toolName = name as CodeToolName;
+  for (const toolName of AGENT_TOOL_NAMES) {
+    if (disabled.has(toolName)) continue;
+    const schema = codeToolSchemas[toolName];
     disposables.push(
-      vscode.lm.registerTool(`pairs_${name}`, {
+      vscode.lm.registerTool(`pairs_${toolName}`, {
         invoke: async (options) => {
           try {
-            const input = schema.input.parse(options.input) as CodeToolInput<CodeToolName>;
-            const requested = (input as { workspaceFolder?: string }).workspaceFolder;
-            const executors = requested ? executorsByFolder.get(requested) : executorsByFolder.get(workspaces[0]!.name);
-            if (!executors) {
-              const open = workspaces.map((w) => w.name).join(', ');
-              return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(`Error: no open workspace folder named "${requested}". Open folders: ${open}`),
-              ]);
-            }
-            const exec = executors[toolName] as (i: CodeToolInput<CodeToolName>) => Promise<string>;
+            const parsed = schema.input.parse(options.input) as CodeToolInput<CodeToolName>;
+            const { folder, input } = routeToFolder(workspaces, parsed, (abs) => fsSync.existsSync(abs));
+            const exec = executorsByFolder.get(folder.name)![toolName] as (i: CodeToolInput<CodeToolName>) => Promise<string>;
             const text = await exec(input);
             return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(text)]);
           } catch (err) {

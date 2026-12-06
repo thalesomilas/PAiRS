@@ -55,7 +55,7 @@ const FILES = {
   ].join('\n'),
 };
 
-describe('call_path and class_info', () => {
+describe('who_calls trees/paths and class_info', () => {
   let store: SqliteCodeStore;
   let x: Executors;
   beforeAll(async () => {
@@ -66,10 +66,10 @@ describe('call_path and class_info', () => {
     await store.dispose();
   });
 
-  const call = (over: Partial<Record<string, unknown>>) => codeToolSchemas.call_path.input.parse({ name: 'leaf', ...over });
+  const call = (over: Partial<Record<string, unknown>>) => codeToolSchemas.who_calls.input.parse({ name: 'leaf', depth: 3, ...over });
 
   it('renders the callers tree, listing a repeated node once and omitting the path when unchanged', async () => {
-    const out = await x.call_path(call({ depth: 3 }));
+    const out = await x.who_calls(call({ depth: 3 }));
     expect(out).toContain('callers of leaf [function]  src/calls.ts:1');
     expect(out).toMatch(/^ {2}mid:4$/m);
     expect(out).toMatch(/^ {4}top:10$/m);
@@ -81,18 +81,18 @@ describe('call_path and class_info', () => {
   });
 
   it('bounds depth and says so', async () => {
-    const out = await x.call_path(call({ depth: 1 }));
-    expect(out).toContain('depth 1 reached');
-    expect(out).not.toContain('top:10');
+    const out = await x.who_calls(call({ depth: 2 }));
+    expect(out).toContain('depth 2 reached');
+    expect(out).not.toContain('main');
   });
 
   it('caps the node count with a +N more note', async () => {
-    const out = await x.call_path(call({ depth: 3, limit: 2 }));
+    const out = await x.who_calls(call({ depth: 3, limit: 2 }));
     expect(out).toMatch(/\+\d+ more/);
   });
 
   it('lists shortest paths entry -> target, grouped by file', async () => {
-    const out = await x.call_path(call({ from: 'main', depth: 3 }));
+    const out = await x.who_calls(call({ from: 'main', depth: 3 }));
     expect(out).toContain('2 path(s) main -> leaf, 3 hop(s)');
     expect(out).toContain('main > top > mid > leaf');
     expect(out).toContain('main > top > alt > leaf');
@@ -101,11 +101,11 @@ describe('call_path and class_info', () => {
   });
 
   it('reports no path within the hop budget', async () => {
-    expect(await x.call_path(call({ from: 'main', depth: 2 }))).toContain('No call path main -> leaf within 2 hop(s)');
+    expect(await x.who_calls(call({ from: 'main', depth: 2 }))).toContain('No call path main -> leaf within 2 hop(s)');
   });
 
   it('reports a missing symbol', async () => {
-    expect(await x.call_path(call({ name: 'nope_zzz' }))).toContain('No symbol named');
+    expect(await x.who_calls(call({ name: 'nope_zzz' }))).toContain('No symbol named');
   });
 
   it('class_info bundles hierarchy, members and users by file', async () => {

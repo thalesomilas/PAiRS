@@ -4,20 +4,20 @@ Positioning: **the code graph an agent can trust enough to edit with.** Graphify
 (main competitor) wins on reach (MCP, 20+ agent platforms, always-on hooks),
 breadth (37+ languages, docs/PDF/images) and marketing (a single "71.5x fewer
 tokens" number). PAiRS wins on correctness: resolved/fuzzy confidence on every
-edge, atomic `rename_symbol`, `diff_impact`, incremental SQLite store, native
-Copilot tools. Strategy: close the reach gap cheaply and keep precision as the
+edge, atomic `rename_symbol`, diff blast radius (`impact --changes`), incremental
+SQLite store, native Copilot tools. Strategy: close the reach gap cheaply and keep precision as the
 moat, rather than competing on breadth.
 
 ## Gap analysis (2026-09-29)
 
 | Area | Graphify | PAiRS | Priority |
 |---|---|---|---|
-| MCP server | yes | **no** | P0 |
+| MCP server | yes | **dropped** (2.0: CLI + skill + Copilot tools instead) | — |
 | Always-on agent hook | PreToolUse nudge | **none** | P0 |
 | Session orientation | GRAPH_REPORT.md | module_map only | P0 |
 | Edge precision (self-index) | n/a | 25% fuzzy | P0 |
 | Safe writes (rename) | no | **yes** | moat |
-| Diff blast radius | PR impact | **diff_impact** | moat |
+| Diff blast radius | PR impact | **impact --changes** | moat |
 | Languages | 37+ | 13 (no C#, Kotlin, PHP, Swift) | P1 |
 | Shortest path / explain | `path`, `explain` | no | P1 |
 | Published token benchmark | 71.5x claim | none | P1 |
@@ -29,6 +29,7 @@ moat, rather than competing on breadth.
 
 **Sprint 1 — Reach + trust (in progress)**
 - T1 MCP server adapter (`pairs mcp`), every tool auto-exposed, live index.
+  (Shipped in 0.29, removed in 2.0: agents use the CLI/skill, Copilot the LM tools.)
 - T2 Receiver-type inference for TS/JS(/Python): fuzzy rate < 12% on self-index.
 - T3 `brief` orientation tool + Claude Code PreToolUse hook (`pairs hook`,
   `pairs setup claude`) that *answers* identifier greps from the graph.
@@ -44,32 +45,36 @@ moat, rather than competing on breadth.
 
 Next session:
 1. Haiku QA on all 3 branches: typecheck/lint/test/build, plus
-   `pairs mcp` tools/list, `stats` on T2, `brief`, `hook pretooluse`
+   `stats` on T2, `brief`, `hook pretooluse`
    (valid + malformed stdin), `setup claude` idempotence.
-2. Merge T1 → T3 → T2 into main. Expect conflicts in cli/index.ts (mcp vs
-   hook/setup/brief) and precision.test.ts (take T2's constants, then
+2. Merge T1 → T3 → T2 into main. Expect conflicts in cli/index.ts
+   (hook/setup/brief) and precision.test.ts (take T2's constants, then
    re-measure). Re-run full tests.
-3. Housekeeping: pin new deps (lockfile is gitignored); MCP `Server` →
-   `McpServer`; untrack `.pairs/index.db-wal`; gitignore
+3. Housekeeping: pin new deps (lockfile is gitignored); untrack `.pairs/index.db-wal`; gitignore
    `.claude/worktrees`; fix CLAUDE.md refs to scripts that don't exist; stop
    indexing nested local functions as symbols; interface-method rename
    should reach implementers.
-4. Commit this ROADMAP; update README/CLAUDE.md for mcp/brief/hook/setup.
+4. Commit this ROADMAP; update README/CLAUDE.md for brief/hook/setup.
 
 **Sprint 2 — Proof + breadth**
 - T2b: local-binding shadowing in the resolver (target fuzzy < 0.12).
 - Reproducible token benchmark (`scripts/bench/`): canned agent questions on
   3 public repos, pairs vs grep+Read, published in README.
-- `path A B` (shortest dependency path) and `explain` tools.
+- [x] Shortest call path: `who_calls --from/--to`. `explain` tool still open.
 - [x] Coverage report (CLI `pairs coverage`, VS Code command; deliberately not an
   agent tool): static test reachability with a per-function confidence (covered only at ≥90%,
   calibrated against a V8 run: 97.5% precision), per-module covered ratio, instant. Planned: complexity-based "needs X% coverage" target;
   optional measured coverage from LCOV/Cobertura reports.
 - Languages: C#, Kotlin, PHP (each with precision fixtures).
 
+**Tool surface (2.0, done)**: 17 → 9 Copilot tools (~3.3k → ~1.5k tokens per
+request): get_symbol → `find_symbol --full`, call_path → `who_calls --depth/--from/--to`,
+diff_impact → `impact --changes`, hierarchy → `class_info` (old names stay CLI aliases);
+brief, context_pack, analyze, class_diagram CLI-only; MCP removed.
+
 **Sprint 3 — Workflow**
 - `pairs setup <agent>` for Cursor, Codex (AGENTS.md), Gemini CLI.
-- Git hook / CI mode: `diff_impact` as a PR comment.
+- Git hook / CI mode: `impact --changes` as a PR comment.
 - Docs/ADR nodes: link Markdown headings and `ADR` commits to symbols they
   name (deterministic, no LLM).
 

@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
 import { nodeSqlDriver } from '../../store/graph/sqliteDriver';
 import { createExecutors, type Executors } from './executors';
-import { codeToolSchemas } from './tools';
+import { AGENT_TOOL_NAMES, codeToolSchemas, type CodeToolName } from './tools';
 import type { CodeStore } from '../../store/graph/codeStore';
 import type { FileExtraction, NewSymbol, RawRef, SymbolRecord } from '../indexer/types';
 import { moduleMap, moduleNeighbours } from '../analyze/moduleMap';
@@ -51,13 +51,13 @@ describe('tool executors', () => {
   });
 
   it('find_symbol cites file:line', async () => {
-    const out = await x.find_symbol({ name: 'core', limit: 20, offset: 0, preview: false });
+    const out = await x.find_symbol({ name: 'core', full: false, limit: 20, offset: 0, preview: false });
     expect(out).toContain('core.rs:10');
     expect(out).toContain('[function]');
   });
 
   it('find_symbol without preview emits one line per hit and no continuation', async () => {
-    const out = await x.find_symbol({ name: 'core', limit: 20, offset: 0, preview: false });
+    const out = await x.find_symbol({ name: 'core', full: false, limit: 20, offset: 0, preview: false });
     expect(out.split('\n')[0]).toBe('1 definition(s) for "core":');
     expect(out.split('\n').length).toBe(2); // header + the single result line
     expect(out).toContain('  - core [function] ()  core.rs:10');
@@ -68,7 +68,7 @@ describe('tool executors', () => {
     // lines.slice(9, 12) to land on real content.
     const body = Array.from({ length: 12 }, (_, i) => `line${i + 1}`).join('\n');
     const withRead = createExecutors({ store, readSource: () => body });
-    const out = await withRead.find_symbol({ name: 'documented', limit: 20, offset: 0, preview: true });
+    const out = await withRead.find_symbol({ name: 'documented', full: false, limit: 20, offset: 0, preview: true });
     expect(out).toContain('      doc: Explains itself.');
     expect(out).toContain('      line10');
     expect(out).toContain('      line11');
@@ -78,7 +78,7 @@ describe('tool executors', () => {
   });
 
   it('find_symbol with preview and no readSource shows the doc only, without throwing', async () => {
-    const out = await x.find_symbol({ name: 'documented', limit: 20, offset: 0, preview: true });
+    const out = await x.find_symbol({ name: 'documented', full: false, limit: 20, offset: 0, preview: true });
     expect(out).toContain('      doc: Explains itself.');
     expect(out).toContain('documented.rs:10');
     expect(out.split('\n').length).toBe(3); // header + hit + doc line, no body
@@ -86,7 +86,7 @@ describe('tool executors', () => {
 
   it('find_symbol with preview degrades to the bare hit when the file is unreadable', async () => {
     const unreadable = createExecutors({ store, readSource: () => null });
-    const out = await unreadable.find_symbol({ name: 'core', limit: 20, offset: 0, preview: true });
+    const out = await unreadable.find_symbol({ name: 'core', full: false, limit: 20, offset: 0, preview: true });
     // `core` has no doc and no readable file, so preview adds nothing at all.
     expect(out.split('\n').length).toBe(2);
     expect(out).toContain('core.rs:10');
@@ -99,16 +99,16 @@ describe('tool executors', () => {
         throw new Error('boom');
       },
     });
-    const out = await throwing.find_symbol({ name: 'documented', limit: 20, offset: 0, preview: true });
+    const out = await throwing.find_symbol({ name: 'documented', full: false, limit: 20, offset: 0, preview: true });
     expect(out).toContain('documented.rs:10');
     expect(out).toContain('      doc: Explains itself.');
   });
 
   it('impact kinds:[CALLS] drops an EXTENDS-only dependant the unfiltered walk finds', async () => {
-    const all = await x.impact({ name: 'Base', depth: 3, limit: 50, includeTests: true });
+    const all = await x.impact({ name: 'Base', depth: 3, limit: 50, includeTests: true, offset: 0 });
     expect(all).toContain('Sub');
 
-    const callsOnly = await x.impact({ name: 'Base', depth: 3, limit: 50, includeTests: true, kinds: ['CALLS'] });
+    const callsOnly = await x.impact({ name: 'Base', depth: 3, limit: 50, includeTests: true, offset: 0, kinds: ['CALLS'] });
     expect(callsOnly).not.toContain('Sub');
     // An empty filtered result must never read as "safe to delete".
     expect(callsOnly).toContain('Nothing depends on');
@@ -116,34 +116,32 @@ describe('tool executors', () => {
   });
 
   it('impact kinds:[CALLS] keeps a real CALLS dependant and states the restriction', async () => {
-    const out = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, kinds: ['CALLS'] });
+    const out = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, offset: 0, kinds: ['CALLS'] });
     expect(out).toContain('mid');
     expect(out).toContain('dependant(s) via CALLS only of core');
   });
 
   it('impact kinds:[] means unrestricted, not "no dependants"', async () => {
-    const unfiltered = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true });
-    const emptyKinds = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, kinds: [] });
+    const unfiltered = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, offset: 0 });
+    const emptyKinds = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, offset: 0, kinds: [] });
     expect(emptyKinds).toBe(unfiltered);
     expect(emptyKinds).not.toContain('Nothing depends on');
   });
 
   it('impact reaches transitive callers', async () => {
-    const out = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true });
+    const out = await x.impact({ name: 'core', depth: 3, limit: 50, includeTests: true, offset: 0 });
     expect(out).toContain('mid');
     expect(out).toContain('d1');
   });
 
-  it('hierarchy lists descendants from the base and ancestors from the sub', async () => {
-    const fromBase = await x.hierarchy({ name: 'Base', depth: 3, limit: 50 });
-    expect(fromBase).toContain('descendant');
-    expect(fromBase).toContain('Sub');
-    expect(fromBase).toContain('No ancestors');
+  it('class_info lists subtypes from the base and bases from the sub (the old hierarchy tool)', async () => {
+    const fromBase = await x.class_info({ name: 'Base', depth: 3, limit: 50, includeFuzzy: false });
+    expect(fromBase).toMatch(/subtypes: Sub\b/);
+    expect(fromBase).toContain('extends/implements: none');
 
-    const fromSub = await x.hierarchy({ name: 'Sub', depth: 3, limit: 50 });
-    expect(fromSub).toContain('ancestor');
-    expect(fromSub).toContain('Base');
-    expect(fromSub).toContain('No descendants');
+    const fromSub = await x.class_info({ name: 'Sub', depth: 3, limit: 50, includeFuzzy: false });
+    expect(fromSub).toMatch(/extends\/implements: Base\b/);
+    expect(fromSub).toContain('subtypes: none');
   });
 
   it('who_calls lists callers', async () => {
@@ -151,15 +149,32 @@ describe('tool executors', () => {
     expect(out).toContain('mid');
   });
 
+  it('grep_symbols treats the pattern as a regex, and an invalid one literally', async () => {
+    expect(await x.grep_symbols({ pattern: '^co.e$', limit: 20 })).toMatch(/1 symbol\(s\) match "\^co\.e\$":\n {2}- core/);
+    expect(await x.grep_symbols({ pattern: 'ore(', limit: 20 })).toBe('No symbols match "ore(" (invalid regex, matched literally).');
+  });
+
+  it('who_calls depth > 1 gives the callers tree; from/to give call paths', async () => {
+    const base = { direction: 'callers' as const, includeFuzzy: true, includeTests: true, limit: 30 };
+    const tree = await x.who_calls({ ...base, name: 'core', depth: 2 });
+    expect(tree).toContain('mid');
+    expect(tree).not.toContain('call sites');
+    const from = await x.who_calls({ ...base, name: 'core', from: 'mid' });
+    const to = await x.who_calls({ ...base, name: 'mid', to: 'core' });
+    expect(from).toBe(to);
+    expect(from).toMatch(/mid[\s\S]*core/);
+    expect(await x.who_calls({ ...base, name: 'core', direction: 'callees', depth: 2 })).toMatch(/callers only/);
+  });
+
   it('ambiguous name returns the candidate list, not a pick', async () => {
-    const out = await x.get_symbol({ name: 'login', includeMembers: true });
+    const out = await x.find_symbol({ name: 'login', full: true, preview: true, limit: 20, offset: 0 });
     expect(out).toContain('ambiguous');
     expect(out).toContain('auth::login');
     expect(out).toContain('admin::login');
   });
 
   it('path hint disambiguates', async () => {
-    const out = await x.get_symbol({ name: 'login', path: 'a.rs', includeMembers: true });
+    const out = await x.find_symbol({ name: 'login', path: 'a.rs', full: true, preview: true, limit: 20, offset: 0 });
     expect(out).toContain('auth::login');
     expect(out).not.toContain('ambiguous');
   });
@@ -209,7 +224,7 @@ describe('signature truncation in cite() (Task 5)', () => {
   });
 
   it('find_symbol renders a multi-line signature on exactly one line, with file:line at the end', async () => {
-    const out = await x.find_symbol({ name: 'resolveOneRef', limit: 20, offset: 0, preview: false });
+    const out = await x.find_symbol({ name: 'resolveOneRef', full: false, limit: 20, offset: 0, preview: false });
     const resultLine = out.split('\n').find((l) => l.startsWith('  - '));
     expect(resultLine).toBeDefined();
     expect(resultLine).not.toContain('\n');
@@ -219,8 +234,8 @@ describe('signature truncation in cite() (Task 5)', () => {
     expect(out.split('\n').length).toBe(2); // header + the one result line
   });
 
-  it('get_symbol still returns the complete, untruncated multi-line signature', async () => {
-    const out = await x.get_symbol({ name: 'resolveOneRef', includeMembers: true });
+  it('find_symbol full:true still returns the complete, untruncated multi-line signature', async () => {
+    const out = await x.find_symbol({ name: 'resolveOneRef', full: true, preview: true, limit: 20, offset: 0 });
     // Every parameter name from the full signature must survive verbatim.
     expect(out).toContain('qualifiedName: string | null');
     expect(out).toContain('callerQualified: string | null = null');
@@ -423,12 +438,12 @@ describe('moduleMap clustering', () => {
 });
 
 /**
- * diff_impact's rendering, with the diff source stubbed — the executor must
+ * impact `changes` rendering, with the diff source stubbed — the executor must
  * never shell out to git itself, so injecting hunks is the whole contract.
  */
-describe('diff_impact executor', () => {
+describe('impact changes executor', () => {
   let store: SqliteCodeStore;
-  const args = { rev: undefined, staged: false, depth: 3, limit: 50, offset: 0, includeTests: true } as const;
+  const args = { changes: 'working', depth: 3, limit: 50, offset: 0, includeTests: true } as const;
 
   beforeAll(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pairs-diffexec-'));
@@ -451,7 +466,7 @@ describe('diff_impact executor', () => {
 
   it('reports the dependants of a changed symbol', async () => {
     const x = createExecutors({ store, collectDiff: async () => [{ path: 'core.rs', startLine: 12, endLine: 12 }] });
-    const out = await x.diff_impact({ ...args });
+    const out = await x.impact({ ...args });
     expect(out).toContain('1 changed symbol(s)');
     expect(out).toContain('target');
     expect(out).toContain('caller');
@@ -460,19 +475,20 @@ describe('diff_impact executor', () => {
 
   it('says so plainly when the diff is empty', async () => {
     const x = createExecutors({ store, collectDiff: async () => [] });
-    expect(await x.diff_impact({ ...args })).toContain('No changes');
+    expect(await x.impact({ ...args })).toContain('No changes');
   });
 
   it('surfaces a hunk that matched no symbol instead of implying safety', async () => {
     const x = createExecutors({ store, collectDiff: async () => [{ path: 'core.rs', startLine: 25, endLine: 25 }] });
-    const out = await x.diff_impact({ ...args });
+    const out = await x.impact({ ...args });
     expect(out).toContain('matched no indexed symbol');
     expect(out).toContain('core.rs:25-25');
   });
 
   it('reports an unavailable diff source rather than an empty blast radius', async () => {
     const x = createExecutors({ store });
-    expect(await x.diff_impact({ ...args })).toContain('unavailable');
+    expect(await x.impact({ ...args })).toContain('unavailable');
+    expect(await x.impact({ ...args, changes: undefined })).toMatch(/needs `name`/);
   });
 
   it('surfaces a git failure as a message, not a throw', async () => {
@@ -480,7 +496,7 @@ describe('diff_impact executor', () => {
       store,
       collectDiff: async () => { throw new Error('not a git repository'); },
     });
-    expect(await x.diff_impact({ ...args })).toContain('not a git repository');
+    expect(await x.impact({ ...args })).toContain('not a git repository');
   });
 });
 
@@ -490,12 +506,12 @@ describe('empty index', () => {
     const empty = await SqliteCodeStore.open(path.join(dir, 'g.db'), nodeSqlDriver);
     const x = createExecutors({ store: empty, root: dir, collectDiff: async () => [] });
     const outs = await Promise.all([
-      x.find_symbol({ name: 'q', limit: 20, offset: 0, preview: false }),
-      x.get_symbol({ name: 'q', includeMembers: true }),
+      x.find_symbol({ name: 'q', full: false, limit: 20, offset: 0, preview: false }),
+      x.find_symbol({ name: 'q', full: true, preview: true, limit: 20, offset: 0 }),
       x.who_calls({ name: 'q', direction: 'callers', includeFuzzy: true, includeTests: true, limit: 20 }),
       x.module_map({ limit: 20, resolution: 1 }),
       x.context_pack({ name: 'q', limit: 10 }),
-      x.diff_impact({ staged: false, depth: 3, limit: 25, offset: 0, includeTests: true }),
+      x.impact({ changes: 'working', depth: 3, limit: 25, offset: 0, includeTests: true }),
     ]);
     for (const o of outs) {
       expect(o).toMatch(/^PAiRS index for this workspace is empty — run `pairs index`/);
@@ -637,20 +653,20 @@ describe('misses: path resolution, did-you-mean, caller grouping', () => {
   });
 
   it('symbol misses append "Did you mean"', async () => {
-    const one = await x.find_symbol({ name: 'createExecutr', limit: 20, offset: 0, preview: false });
+    const one = await x.find_symbol({ name: 'createExecutr', full: false, limit: 20, offset: 0, preview: false });
     expect(one).toBe('No symbol named "createExecutr". Did you mean: createExecutor?');
     for (const out of [
-      await x.get_symbol({ name: 'targt', includeMembers: false }),
+      await x.find_symbol({ name: 'targt', full: true, preview: true, limit: 20, offset: 0 }),
       await x.who_calls({ name: 'Targe', direction: 'callers', includeFuzzy: false, includeTests: true, limit: 5 }),
-      await x.impact({ name: 'caler', depth: 2, limit: 5, includeTests: true }),
-      await x.hierarchy({ name: 'targe', depth: 2, limit: 5 }),
+      await x.impact({ name: 'caler', depth: 2, limit: 5, includeTests: true, offset: 0 }),
+      await x.class_info({ name: 'targe', depth: 2, limit: 5, includeFuzzy: false }),
       await x.context_pack({ name: 'targt', limit: 5 }),
     ]) {
       expect(out).toMatch(/^No symbol named ".+" in the index\. Did you mean: \w+/);
     }
     // Nothing close -> no tail; a filtered-out hit never gets suggestions.
-    expect(await x.get_symbol({ name: 'zzzzqqxx', includeMembers: false })).toBe('No symbol named "zzzzqqxx" in the index.');
-    expect(await x.find_symbol({ name: 'target', kinds: ['class'], limit: 20, offset: 0, preview: false })).toBe(
+    expect(await x.find_symbol({ name: 'zzzzqqxx', full: true, preview: true, limit: 20, offset: 0 })).toBe('No symbol named "zzzzqqxx" in the index.');
+    expect(await x.find_symbol({ name: 'target', kinds: ['class'], full: false, limit: 20, offset: 0, preview: false })).toBe(
       'No symbol named "target" (after filters).'
     );
   });
@@ -701,8 +717,11 @@ describe('misses: path resolution, did-you-mean, caller grouping', () => {
 
 describe('tool descriptions stay short', () => {
   it('are shipped with every request, so keep the total small', () => {
-    const chars = Object.values(codeToolSchemas).reduce((n, t) => n + t.description.length, 0);
-    expect(chars).toBeLessThan(2900);
+    // Agent tools' descriptions ship with every Copilot request; CLI-only ones
+    // only print in `pairs --help`, but stay short too.
+    const chars = (names: readonly CodeToolName[]) => names.reduce((n, k) => n + codeToolSchemas[k].description.length, 0);
+    expect(chars(AGENT_TOOL_NAMES)).toBeLessThan(1500);
+    expect(chars(Object.keys(codeToolSchemas) as CodeToolName[])).toBeLessThan(2200);
     // Lowered defaults keep default answers bounded.
     expect(codeToolSchemas.impact.input.parse({ name: 'x' }).limit).toBe(25);
     expect(codeToolSchemas.who_calls.input.parse({ name: 'x' }).limit).toBe(20);

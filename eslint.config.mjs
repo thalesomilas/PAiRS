@@ -3,8 +3,8 @@
 import tseslint from 'typescript-eslint';
 
 /**
- * R10: the core must stay editor-agnostic so it can run headless (CLI, MCP
- * server, CI) with no VS Code present. Only adapters/vscode may import `vscode`.
+ * R10: the core must stay editor-agnostic so it can run headless (CLI, CI)
+ * with no VS Code present. Only adapters/vscode may import `vscode`.
  */
 const noVscodeImport = [
   'error',
