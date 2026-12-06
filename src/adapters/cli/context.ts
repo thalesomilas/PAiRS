@@ -110,6 +110,8 @@ export function classifyCommand(command: string | undefined): CommandKind {
   if (command === undefined) return 'unknown';
   if ((codeToolSchemas as Record<string, unknown>)[command] !== undefined) return 'graph';
   switch (command) {
+    case 'coverage': // not an agent tool (kept out of the AI tool list), but reads the graph like one
+      return 'graph';
     case 'stats':
       return 'stats';
     case 'query':

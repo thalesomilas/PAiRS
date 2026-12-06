@@ -155,3 +155,11 @@
 
 ; --- re-exports (export ... from) ------------------------------------------------
 (export_statement source: (string) @import.specifier)
+
+; --- functions passed as values ------------------------------------------------------
+; `xs.sort(bySeverity)`, `register(handler)`, `{ onSave: flush }`: the function runs
+; later through the receiver. Kept by the extractor only for names declared in the
+; file or imported (ref.value), so plain data arguments add no edges.
+(arguments (identifier) @ref.value)
+(pair value: (identifier) @ref.value)
+(object (shorthand_property_identifier) @ref.value)

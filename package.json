@@ -122,6 +122,10 @@
       {
         "command": "pairs.markReviewed",
         "title": "PAiRS: Mark Changes Reviewed"
+      },
+      {
+        "command": "pairs.coverageReport",
+        "title": "PAiRS: Test Coverage Report"
       }
     ],
     "menus": {
@@ -184,6 +188,10 @@
         },
         {
           "command": "pairs.markReviewed",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "pairs.coverageReport",
           "when": "workspaceFolderCount > 0"
         }
       ],

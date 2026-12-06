@@ -61,6 +61,10 @@ Next session:
 - Reproducible token benchmark (`scripts/bench/`): canned agent questions on
   3 public repos, pairs vs grep+Read, published in README.
 - `path A B` (shortest dependency path) and `explain` tools.
+- [x] Coverage report (CLI `pairs coverage`, VS Code command; deliberately not an
+  agent tool): static test reachability with a per-function confidence (covered only at ≥90%,
+  calibrated against a V8 run: 97.5% precision), per-module covered ratio, instant. Planned: complexity-based "needs X% coverage" target;
+  optional measured coverage from LCOV/Cobertura reports.
 - Languages: C#, Kotlin, PHP (each with precision fixtures).
 
 **Sprint 3 — Workflow**

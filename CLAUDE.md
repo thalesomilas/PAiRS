@@ -261,6 +261,7 @@ pairs file_deps src/auth.ts --direction importers --transitive
 pairs module_map
 pairs analyze dead_code --includeExported
 pairs diff_impact --rev main...HEAD
+pairs coverage --path src/auth --status none,uncertain   # static test reachability with confidence (estimate, no test run)
 ```
 
 ### Refactoring

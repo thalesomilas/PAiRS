@@ -42,3 +42,8 @@
 (import_from_statement module_name: (relative_import) @import.specifier)
 (aliased_import name: (dotted_name) alias: (identifier) @import.bound)
 (import_from_statement name: (dotted_name) @import.bound)
+
+; Functions passed as values: `sorted(xs, key=rank)`, `map(parse, rows)`. Kept by the
+; extractor only for names declared in the file or imported (ref.value).
+(argument_list (identifier) @ref.value)
+(keyword_argument value: (identifier) @ref.value)

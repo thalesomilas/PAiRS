@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTestPath, TEST_PATH_REGEX, TEST_PATH_REGEX_SQL } from './types';
+import { importsTestFramework, isTestPath, TEST_PATH_REGEX, TEST_PATH_REGEX_SQL } from './types';
 
 /**
  * Adapted from vendor/reference-indexer/src/index/types.test.ts. The predicate
@@ -9,6 +9,19 @@ import { isTestPath, TEST_PATH_REGEX, TEST_PATH_REGEX_SQL } from './types';
  * false positives in `pairs check`.
  */
 describe('isTestPath', () => {
+  it('matches test naming in Dart, Ruby, C/C++, GDScript and JVM/.NET', () => {
+    for (const p of ['test_widget.gd', 'lib/user_test.dart', 'spec/user_spec.rb', 'src/net_unittest.cc', 'src/parser_test.cpp',
+      'src/main/java/com/x/UserServiceTest.java', 'app/src/OrderTests.kt', 'svc/RepoIT.java', 'Foo.Tests/CalcTests.cs', 'src/__mocks__/fs.ts', 'pkg/testdata/a.go']) {
+      expect(isTestPath(p), p).toBe(true);
+    }
+  });
+
+  it('does not match production names that only contain "test"', () => {
+    for (const p of ['src/latest.ts', 'src/contest/x.ts', 'src/Testimonial.java', 'src/attestation.go', 'src/spec/openapi.ts', 'src/Test.java']) {
+      expect(isTestPath(p), p).toBe(false);
+    }
+  });
+
   it('matches a tests/ directory', () => {
     expect(isTestPath('src/tests/foo.rs')).toBe(true);
     expect(isTestPath('tests/integration.rs')).toBe(true);
@@ -74,5 +87,18 @@ describe('TEST_PATH_REGEX_SQL', () => {
       expect(re.test(p)).toBe(isTestPath(p));
       expect(re.test(p)).toBe(false);
     }
+  });
+});
+
+describe('importsTestFramework', () => {
+  it('recognises test framework imports across languages', () => {
+    for (const spec of ['vitest', '@jest/globals', 'node:test', 'pytest', 'unittest.mock', 'testing', 'github.com/stretchr/testify/assert',
+      'org.junit.jupiter.api.Test', '<gtest/gtest.h>', '"catch2/catch_test_macros.hpp"', 'package:flutter_test/flutter_test.dart', 'rspec', 'res://addons/gut/test.gd']) {
+      expect(importsTestFramework([spec]), spec).toBe(true);
+    }
+  });
+
+  it('ignores config entry points and ordinary libraries', () => {
+    expect(importsTestFramework(['vitest/config', 'jest-environment-jsdom-config', 'zod', 'testing-utils', 'react', 'os'])).toBe(false);
   });
 });

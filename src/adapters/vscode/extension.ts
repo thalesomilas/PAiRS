@@ -39,6 +39,7 @@ import type { Indexer } from '../../core/indexer/codeIndexer';
 import type { IndexStats } from '../../core/indexer/types';
 import { moduleMap } from '../../core/analyze/moduleMap';
 import { moduleMapHtml } from '../../core/analyze/moduleMapHtml';
+import { renderCoverage, staticCoverage } from '../../core/analyze/coverage';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { withIndexLock } from '../../platform/indexLock';
@@ -404,6 +405,7 @@ export async function showMenu(): Promise<void> {
     { label: '$(trash) Rebuild index from scratch', description: 'Drop the index and re-parse everything', run: () => vscode.commands.executeCommand('pairs.rebuildIndex') },
     { label: '$(search) Find symbol', description: 'Search symbols by name', run: () => vscode.commands.executeCommand('pairs.findSymbol') },
     { label: '$(type-hierarchy) Show module map', description: 'Subsystems, layers and cycles', run: () => vscode.commands.executeCommand('pairs.moduleMap') },
+    { label: '$(beaker) Test coverage report', description: 'Which functions tests reach (static estimate); copied for pasting into a chat', run: () => vscode.commands.executeCommand('pairs.coverageReport') },
     { label: '$(references) Show Relations window', description: 'Callers and callees of the symbol at the cursor', run: () => vscode.commands.executeCommand('pairs.showRelations') },
     { label: '$(pulse) Open Live Changes', description: 'Watch the structure of the code change as it is saved', run: () => vscode.commands.executeCommand('pairs.openLiveView') },
     { label: '$(export) Export diagram', description: 'Class diagram, call graph or module map as Mermaid', run: () => vscode.commands.executeCommand('pairs.exportDiagram') },
@@ -455,7 +457,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (workspaces.length === 0) {
     // Commands are declared in package.json: register them so they explain
     // themselves instead of failing with "command not found".
-    for (const id of ['pairs.reindex', 'pairs.rebuildIndex', 'pairs.findSymbol', 'pairs.moduleMap', 'pairs.showRelations', 'pairs.showMenu', 'pairs.clearActivity', EXPORT_COMMAND, ...LIVE_COMMANDS]) {
+    for (const id of ['pairs.reindex', 'pairs.rebuildIndex', 'pairs.findSymbol', 'pairs.moduleMap', 'pairs.coverageReport', 'pairs.showRelations', 'pairs.showMenu', 'pairs.clearActivity', EXPORT_COMMAND, ...LIVE_COMMANDS]) {
       context.subscriptions.push(
         vscode.commands.registerCommand(id, () => {
           void vscode.window.showWarningMessage('PAiRS: no workspace folder could be indexed. See the PAiRS log for details.');
@@ -499,6 +501,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('pairs.findSymbol', async () => {
       const ws = await pickWorkspace(workspaces);
       if (ws) await findSymbol(ws);
+    }),
+    vscode.commands.registerCommand('pairs.coverageReport', async () => {
+      const ws = await pickWorkspace(workspaces);
+      if (!ws) return;
+      // Short text report, not an agent tool: opened as a plain-text document
+      // and copied, so it reaches an AI chat only when the user pastes it.
+      const text = renderCoverage(await staticCoverage(ws.store, { limit: 25 }));
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: text, language: 'plaintext' }), { preview: true });
+      await vscode.env.clipboard.writeText(text);
+      void vscode.window.setStatusBarMessage('PAiRS: coverage report copied to the clipboard', 4000);
     }),
     vscode.commands.registerCommand('pairs.moduleMap', async () => {
       const ws = await pickWorkspace(workspaces);

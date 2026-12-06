@@ -67,6 +67,9 @@ const GENERIC_REF_CAPTURE_TO_KIND: Readonly<Record<string, ReferenceEdgeKind>> =
   'ref.extends': 'EXTENDS',
   'ref.implements': 'IMPLEMENTS',
   'ref.reference': 'REFERENCES',
+  // A function named as a value (`xs.sort(bySeverity)`, `{ key: fn }`): kept
+  // only when the name is declared in this file or imported (see below).
+  'ref.value': 'REFERENCES',
 };
 
 function refCaptureMap(lang: CodeLang): Readonly<Record<string, ReferenceEdgeKind>> {
@@ -478,7 +481,7 @@ export class ExtractorImpl implements Extractor {
 
       const matches = loaded.query.matches(tree.rootNode);
       const defs: PendingDef[] = [];
-      const rawRefs: Array<{ node: Node; name: string; kind: ReferenceEdgeKind }> = [];
+      const rawRefs: Array<{ node: Node; name: string; kind: ReferenceEdgeKind; value?: boolean }> = [];
       const rawUses: Array<{ node: Node; specifier: string; bound: string[]; line: number }> = [];
       const standaloneExportedNames = new Set<string>();
 
@@ -668,8 +671,16 @@ export class ExtractorImpl implements Extractor {
       const claimedByOtherKind = new Set<number>();
       for (const r of rawRefs) if (r.kind !== 'REFERENCES') claimedByOtherKind.add(r.node.id);
       const seenTypeRefs = new Set<string>();
+      // Value refs bind only to names this file declares as callables or
+      // imports: an arbitrary identifier argument (`f(data)`) must not become a
+      // name-only edge to every workspace symbol called `data`.
+      const valueTargets = new Set<string>();
+      for (const d of defs) if (d.kind === 'function' || d.kind === 'method') valueTargets.add(d.name);
+      for (const u of rawUses) for (const b of u.bound) valueTargets.add(b);
+      const seenValueRefs = new Set<string>();
 
       for (const ref of rawRefs) {
+        if (ref.value && !valueTargets.has(ref.name)) continue;
         const isTypeRef = loaded.lang === 'typescript' && ref.kind === 'REFERENCES' && ref.node.type === 'type_identifier';
         if (isTypeRef && (isTypeReferenceNoise(ref.node) || claimedByOtherKind.has(ref.node.id))) continue;
         let enclosing = 0; // module symbol
@@ -692,6 +703,11 @@ export class ExtractorImpl implements Extractor {
         // Qualified refs are exempt: the qualifier already constrains them.
         const bare = bareRefName(ref.name);
         if (qualifiedRefName(ref.name) === null && shadowedByParam(ref.node, bare)) continue;
+        if (ref.value) {
+          const key = `${enclosing}\0${bare}`;
+          if (seenValueRefs.has(key)) continue;
+          seenValueRefs.add(key);
+        }
         if (isTypeRef) {
           // A member mentioning its own enclosing type adds no dependency, and
           // one edge per (symbol, type) is enough.
@@ -763,7 +779,7 @@ export class ExtractorImpl implements Extractor {
     match: QueryMatch,
     refCaptures: Readonly<Record<string, ReferenceEdgeKind>>,
     defs: PendingDef[],
-    rawRefs: Array<{ node: Node; name: string; kind: ReferenceEdgeKind }>,
+    rawRefs: Array<{ node: Node; name: string; kind: ReferenceEdgeKind; value?: boolean }>,
     rawUses: Array<{ node: Node; specifier: string; bound: string[]; line: number }>,
     standaloneExportedNames: Set<string>
   ): void {
@@ -812,7 +828,7 @@ export class ExtractorImpl implements Extractor {
 
     for (const [capName, kind] of Object.entries(refCaptures)) {
       for (const cap of byName.get(capName) ?? []) {
-        rawRefs.push({ node: cap.node, name: cap.node.text, kind });
+        rawRefs.push(capName === 'ref.value' ? { node: cap.node, name: cap.node.text, kind, value: true } : { node: cap.node, name: cap.node.text, kind });
       }
     }
 

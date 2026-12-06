@@ -41,7 +41,7 @@
  * v15: PendingRef.retired — a full index flags (not deletes) refs nothing
  * resolved, so a later incremental index declaring the name can re-link them.
  */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(
@@ -53,7 +53,10 @@ export const SCHEMA_DDL: readonly string[] = [
      hash TEXT,
      indexedAt INTEGER,
      crate TEXT,
-     parseError INTEGER DEFAULT 0
+     parseError INTEGER DEFAULT 0,
+     -- Test code: test-path rule (isTestPath) or imports a test framework
+     -- (importsTestFramework). Edge.test follows it for every ref in the file.
+     test INTEGER DEFAULT 0
    )`,
   `CREATE TABLE IF NOT EXISTS Symbol(
      id INTEGER PRIMARY KEY,

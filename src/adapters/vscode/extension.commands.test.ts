@@ -167,6 +167,7 @@ describe('PAiRS: Show Menu', () => {
       'Rebuild index from scratch',
       'Find symbol',
       'Show module map',
+      'Test coverage report',
       'Show Relations window',
       'Open Live Changes',
       'Export diagram',

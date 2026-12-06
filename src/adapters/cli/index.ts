@@ -18,6 +18,7 @@ import { runPreToolUseHook } from './hook';
 import { setupClaude } from './setup';
 import { discoverWorkspaceRoot } from '../../platform/workspaceRoot';
 import { createExecutors } from '../../core/tools/executors';
+import { parseCoverageArgs, renderCoverage, staticCoverage } from '../../core/analyze/coverage';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { fileChurn } from '../../platform/gitChurn';
 import { codeToolSchemas, type CodeToolInput, type CodeToolName } from '../../core/tools/tools';
@@ -207,7 +208,7 @@ async function main(): Promise<void> {
       return;
     }
     toolRaw = parsedArgs.raw;
-  } else if (!['index', 'query', 'stats', 'watch', 'read', 'files'].includes(command)) {
+  } else if (!['index', 'query', 'stats', 'coverage', 'watch', 'read', 'files'].includes(command)) {
     process.stderr.write(`Unknown command "${command}".\n${commandList()}\n`);
     process.exitCode = 1;
     return;
@@ -275,6 +276,20 @@ async function main(): Promise<void> {
         const rows = await store.query(sql);
         // Always JSON (it is raw rows), compact unless --pretty.
         process.stdout.write(`${stringify(rows)}\n`);
+        break;
+      }
+      case 'coverage': {
+        // Short text report (or --json) of static test reachability. Deliberately
+        // NOT an agent tool: it would cost every AI request its schema; the report
+        // is pasted into a chat when wanted instead.
+        const opts = parseCoverageArgs(rest);
+        if (typeof opts === 'string') {
+          process.stderr.write(`${opts}\n`);
+          process.exitCode = 1;
+          break;
+        }
+        const report = await staticCoverage(store, opts);
+        process.stdout.write(`${wantJson ? stringify(report) : renderCoverage(report)}\n`);
         break;
       }
       case 'stats': {

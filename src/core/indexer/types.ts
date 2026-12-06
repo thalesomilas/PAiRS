@@ -306,7 +306,7 @@ export interface IndexStats {
  * both directions produced default-rule false positives.
  */
 export const TEST_PATH_REGEX =
-  '(^|/)(tests?|__tests__)/|\\.(test|spec)\\.[a-zA-Z]+$|_test\\.(rs|go|py)$|(^|/)tests\\.rs$|(^|/)(test_[^/]+|conftest)\\.py$';
+  '(^|/)(tests?|__tests__|__mocks__|testdata)/|\\.(test|spec)\\.[a-zA-Z]+$|_(test|spec)\\.[a-zA-Z]+$|_unittest\\.[a-zA-Z]+$|(^|/)tests\\.rs$|(^|/)(test_[^/]+|conftest)\\.(py|gd|rb)$|(^|/)[A-Z][A-Za-z0-9]*(Test|Tests|IT)\\.(java|kt|scala|cs)$';
 
 /**
  * {@link TEST_PATH_REGEX} as it must appear inside a SQL single-quoted literal.
@@ -323,6 +323,38 @@ const TEST_PATH_RE = new RegExp(TEST_PATH_REGEX);
 
 export function isTestPath(path: string): boolean {
   return TEST_PATH_RE.test(path);
+}
+
+/**
+ * Import specifiers that only test code uses: a file importing one is test
+ * code wherever it lives (helpers under src/, `*.check.ts`, a Go file with a
+ * non-standard name). Exact names, not prefixes, where a library also ships a
+ * config entry point (`vitest/config` is a config file, not a test).
+ */
+const TEST_FRAMEWORK_RE = new RegExp(
+  '^(' +
+    [
+      // JS/TS
+      'vitest', 'jest', '@jest/globals', 'mocha', 'chai', 'sinon', 'ava', 'tap', 'uvu', 'node:test', '@playwright/test',
+      '@testing-library/[^/]+', 'supertest',
+      // Python
+      'pytest', 'unittest', 'unittest\\.mock', 'hypothesis',
+      // Go
+      'testing', 'github\\.com/stretchr/testify(/.+)?', 'github\\.com/onsi/(ginkgo|gomega)(/.+)?',
+      // JVM
+      'org\\.junit(\\..+)?', 'org\\.testng(\\..+)?', 'org\\.mockito(\\..+)?', 'kotlin\\.test(\\..+)?', 'io\\.kotest(\\..+)?',
+      // C/C++
+      'gtest/gtest\\.h', 'gmock/gmock\\.h', 'catch2/.+', 'catch\\.hpp', 'doctest(/doctest)?\\.h', 'boost/test/.+',
+      // Dart, Ruby, GDScript
+      'package:(test|flutter_test|mockito)/.+', 'rspec(/.+)?', 'minitest(/.+)?', 'test/unit', 'res://addons/gut/.+',
+    ].join('|') +
+    ')$'
+);
+
+/** True when any import specifier names a test framework (quotes/brackets ignored). */
+export function importsTestFramework(specifiers: Iterable<string>): boolean {
+  for (const s of specifiers) if (TEST_FRAMEWORK_RE.test(s.replace(/^["'<]|[">']$/g, ''))) return true;
+  return false;
 }
 
 /** Simple glob (`*`, `**`) → RegExp, used for path/filename pattern filters. */

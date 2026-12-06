@@ -42,7 +42,7 @@ Guide to test data, golden values, fixtures, and reference data in PAiRS.
 - `WRITES`: Variable/field write
 - `IMPLEMENTS`: Class implements interface
 - `EXTENDS`: Class extends another class
-- `REFERENCES`: Generic reference (used when edge type unclear)
+- `REFERENCES`: Generic reference (used when edge type unclear). Also a function named as a value (`xs.sort(byRank)`, `{ onSave: flush }`, `register(handler)`) in TS/JS/Python, emitted only when the name is declared in the same file or imported
 
 ---
 
@@ -101,9 +101,9 @@ expect(renameResult.unsafeSkipped).toBe(0);
 ## Database Schema
 
 **Core Tables:**
-- `File`: workspace-relative path, language, last indexed
+- `File`: workspace-relative path, language, last indexed, `test` (test code: test-path naming in any supported language, or the file imports a test framework such as vitest, pytest, Go `testing`, JUnit, gtest, flutter_test, RSpec, GUT)
 - `Symbol`: name, kind (function/class/var), file, line range, signature, doc
-- `Edge`: source → target, kind (CALLS/READS/WRITES/etc), file, line, confidence (resolved/fuzzy)
+- `Edge`: source → target, kind (CALLS/READS/WRITES/etc), file, line, confidence (resolved/fuzzy), test (true when the edge originates in test code: test-file path rule or in-file test region such as Rust `#[cfg(test)]`; used by `coverage`)
 - `PendingRef`: unresolved references (name-only, lower confidence)
 
 **Example Queries:**

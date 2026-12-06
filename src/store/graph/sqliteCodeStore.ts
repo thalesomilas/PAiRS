@@ -42,7 +42,7 @@ import type {
   SymbolKind,
   SymbolRecord,
 } from '../../core/indexer/types';
-import { ENTRY_POINT_NAMES, globToRegExp, isTestPath, TEST_PATH_REGEX } from '../../core/indexer/types';
+import { ENTRY_POINT_NAMES, globToRegExp, importsTestFramework, isTestPath, TEST_PATH_REGEX } from '../../core/indexer/types';
 import type { CodeStore, CodeStoreFactory } from './codeStore';
 import { assertReadOnlySql } from './codeStore';
 import { importCandidatePaths, isExternalSpecifier } from './importPath';
@@ -500,6 +500,7 @@ export class SqliteCodeStore implements CodeStore {
 
     let fileId: number;
     let oldMirrorEntries: Array<{ id: number; name: string; qualified: string }> = [];
+    const fileIsTest = isTestPath(extraction.path) || importsTestFramework(extraction.uses.map((u) => u.specifier));
     if (existing) {
       fileId = Number(existing.id);
       this.reparkIncomingRefs(fileId);
@@ -511,7 +512,7 @@ export class SqliteCodeStore implements CodeStore {
       this.run(`DELETE FROM PendingRef WHERE fileId = ?`, fileId);
       this.run(`DELETE FROM ExternalName WHERE fileId = ?`, fileId);
       this.run(
-        `UPDATE File SET lang=?, mtimeMs=?, size=?, hash=?, indexedAt=?, crate=?, parseError=? WHERE id=?`,
+        `UPDATE File SET lang=?, mtimeMs=?, size=?, hash=?, indexedAt=?, crate=?, parseError=?, test=? WHERE id=?`,
         extraction.lang,
         extraction.mtimeMs,
         extraction.size,
@@ -519,11 +520,12 @@ export class SqliteCodeStore implements CodeStore {
         now,
         crate,
         extraction.parseError ? 1 : 0,
+        fileIsTest ? 1 : 0,
         fileId
       );
     } else {
       const res = this.run(
-        `INSERT INTO File(path, lang, mtimeMs, size, hash, indexedAt, crate, parseError) VALUES(?,?,?,?,?,?,?,?)`,
+        `INSERT INTO File(path, lang, mtimeMs, size, hash, indexedAt, crate, parseError, test) VALUES(?,?,?,?,?,?,?,?,?)`,
         extraction.path,
         extraction.lang,
         extraction.mtimeMs,
@@ -531,7 +533,8 @@ export class SqliteCodeStore implements CodeStore {
         extraction.hash,
         now,
         crate,
-        extraction.parseError ? 1 : 0
+        extraction.parseError ? 1 : 0,
+        fileIsTest ? 1 : 0
       );
       fileId = Number(res.lastInsertRowid);
     }
@@ -614,8 +617,8 @@ export class SqliteCodeStore implements CodeStore {
 
     // Edge.test means "the reference site is test code": a Rust test region
     // (RawRef.inTest) or anywhere in a test file (isTestPath) — the extractor
-    // only knows the former, so the file rule is applied here, once.
-    const fileIsTest = isTestPath(extraction.path);
+    // only knows the former, so the file rule (path or test-framework import,
+    // computed above) is applied here, once.
     const testFlag = (inTest: boolean | undefined): number => (inTest === true || fileIsTest ? 1 : 0);
 
     // Pass 2, phase A: resolve what we can now; park the rest.
