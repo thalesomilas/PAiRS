@@ -48,7 +48,8 @@ select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-back
 #split:focus-visible { outline: none; }
 #summary[hidden] + #split { display: none; }
 main { flex: 1; position: relative; min-height: 60px; }
-svg { width: 100%; height: 100%; display: block; }
+svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+svg.panning, svg.panning .box { cursor: grabbing; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
 #caption { flex: none; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
 #title { display: inline-block; padding: 1px 10px; border-radius: 11px; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px;
@@ -113,7 +114,7 @@ const SCRIPT = `
   var PAD = ${PAD};
   var W = ${BOX.w}, H = ${BOX.h}, ROW = ${BOX.h + BOX.gapY};
   var scenes = [], si = 0, bi = 0, playing = true, speed = 1, hover = false, timer = null, replay = false;
-  var boxes = {}, seen = {}, drawn = null, view = null, frame = 0;
+  var boxes = {}, seen = {}, drawn = null, view = null, frame = 0, manual = false;
   var net = false, review = null, note = '', opened = {}, wasEnded = false;
   var SOURCE_COLORS = ['#7c3aed', '#0369a1', '#15803d', '#be185d', '#b45309', '#0f766e'];
   var LOOKED = { reviewed: 'since you last looked', session: 'since the session started' };
@@ -143,7 +144,7 @@ const SCRIPT = `
 
   function clearStage() {
     edgeLayer.textContent = ''; boxLayer.textContent = '';
-    boxes = {}; seen = {}; view = null; drawn = null;
+    boxes = {}; seen = {}; view = null; drawn = null; manual = false;
     legend([]); svg.classList.remove('hl');
   }
 
@@ -211,6 +212,7 @@ const SCRIPT = `
   }
 
   function camera(boxesInView) {
+    if (manual) return;
     var xs = boxesInView.map(function (b) { return b.x; }), ys = boxesInView.map(function (b) { return b.y; });
     var x = Math.min.apply(null, xs) - 90, y = Math.min.apply(null, ys) - 50;
     var w = Math.max.apply(null, xs) + W + 90 - x, h = Math.max.apply(null, ys) + H + 50 - y;
@@ -227,6 +229,56 @@ const SCRIPT = `
     }
     frame = requestAnimationFrame(step);
   }
+
+  // Mouse wheel zooms around the pointer, dragging pans, double-click on the
+  // background re-frames. Once the user has moved the view the camera stays put
+  // until the next scene (or the double-click).
+  (function () {
+    var MIN_W = 120, MAX_W = 20000, moved = false;
+    function adopt() {
+      if (!view) view = (svg.getAttribute('viewBox') || '0 0 700 360').split(/[ ,]+/).map(Number);
+      cancelAnimationFrame(frame); manual = true;
+    }
+    svg.addEventListener('wheel', function (e) {
+      var m = svg.getScreenCTM();
+      if (!m) return;
+      e.preventDefault(); adopt();
+      var p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+      var f = Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
+      f = Math.max(MIN_W / view[2], Math.min(MAX_W / view[2], f));
+      view = [p.x - (p.x - view[0]) * f, p.y - (p.y - view[1]) * f, view[2] * f, view[3] * f];
+      svg.setAttribute('viewBox', view.join(' '));
+    }, { passive: false });
+    svg.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      var x0 = e.clientX, y0 = e.clientY, id = e.pointerId, v0 = null, k = 1;
+      moved = false;
+      function move(ev) {
+        if (!moved) {
+          if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 4) return;
+          var m = svg.getScreenCTM();
+          if (!m) return;
+          moved = true; adopt(); v0 = view.slice(); k = m.a || 1;
+          svg.classList.add('panning'); svg.setPointerCapture(id);
+        }
+        view = [v0[0] - (ev.clientX - x0) / k, v0[1] - (ev.clientY - y0) / k, v0[2], v0[3]];
+        svg.setAttribute('viewBox', view.join(' '));
+      }
+      function up() {
+        svg.classList.remove('panning');
+        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
+        if (svg.hasPointerCapture(id)) svg.releasePointerCapture(id);
+        setTimeout(function () { moved = false; }, 0);
+      }
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+    });
+    // A drag that ends over a box must not open it.
+    svg.addEventListener('click', function (e) { if (moved) { e.stopPropagation(); e.preventDefault(); } }, true);
+    svg.addEventListener('dblclick', function (e) {
+      if (e.target.closest && e.target.closest('.box')) return;
+      manual = false; if (scenes[si]) render();
+    });
+  })();
 
   function render() {
     var s = scenes[si];

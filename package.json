@@ -1,7 +1,7 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
   "publisher": "ThalesoMilas",
   "license": "MIT",
