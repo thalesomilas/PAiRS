@@ -2,8 +2,8 @@
  * Sorts a net {@link Scene} by consequences, so a developer is not shown
  * everything at once: what may now be broken, what changed the shape of the
  * code, and the rest. Every item says why it is where it is, and nothing is
- * dropped. Fixed rules, no model: it cannot tell that a flipped condition
- * matters more than a renamed local.
+ * dropped. Fixed rules, no model; edits.ts tells a flipped condition from a
+ * renamed local.
  */
 
 import { moduleKeyOf } from '../analyze/moduleMap';
@@ -23,7 +23,7 @@ export interface Item {
   focus: string;
   /** Node keys that must be in its picture, most important first. */
   keys: string[];
-  test: boolean;
+  inTest: boolean;
   /** Modules it concerns, the one it is listed under first. */
   modules: string[];
 }
@@ -43,6 +43,9 @@ function isPublic(n: SceneNode): boolean {
   if (n.exported) return true;
   return NO_EXPORT_INFO.test(n.file) && !n.name.startsWith('_') && parentOf(n.qualified) === n.qualified;
 }
+
+/** A fact as a reason: "It now returns 1." reads "now returns 1". */
+const briefly = (fact: string): string => fact.replace(/^It /, '').replace(/^[A-Z]/, (c) => c.toLowerCase()).replace(/\.$/, '');
 
 function callersPhrase(count: number): string {
   return count === 1 ? '1 unchanged caller' : `${count} unchanged callers`;
@@ -66,19 +69,19 @@ export function digest(scene: Scene): Item[] {
   // Among changes of one sort, the better connected come first.
   const degree = new Map<string, number>();
   for (const l of scene.links) if (l.state !== 'context') for (const k of [l.from, l.to]) degree.set(k, (degree.get(k) ?? 0) + 1);
-  const add = (level: Level, n: SceneNode, reason0: string, weight = 0, keys: string[] = [], id = `${level} ${n.key}`, title = displayName(n), modules = [moduleKeyOf(n.file)]): void => {
+  const propose = (level: Level, n: SceneNode, reason0: string, weight = 0, keys: string[] = [], id = `${level} ${n.key}`, title = displayName(n), modules = [moduleKeyOf(n.file)]): void => {
     let reason = reason0;
     const hint = id.startsWith('module ') ? '' : patternPhrase(n);
     if (hint) reason = `${reason}; ${hint}`;
     const bonus = level === 'structure' ? Math.min(9, degree.get(n.key) ?? 0) : 0;
-    items.push({ item: { id, level, title, reason, focus: n.key, keys: [n.key, ...keys], test: isTestPath(n.file), modules }, weight: weight + bonus });
+    items.push({ item: { id, level, title, reason, focus: n.key, keys: [n.key, ...keys], inTest: isTestPath(n.file), modules }, weight: weight + bonus });
     covered.add(n.key);
   };
 
   for (const m of scene.modules ?? []) {
     const links = m.links.map((i) => scene.links[i]!);
     const reason = m.cycle ? 'new dependency between modules, and it closes a cycle' : 'new dependency between modules';
-    add('attention', byKey.get(links[0]!.from)!, reason, m.cycle ? 900 : 100, links.flatMap((l) => [l.from, l.to]), `module ${m.from} ${m.to}`, `${m.from} now depends on ${m.to}`, [m.from, m.to]);
+    propose('attention', byKey.get(links[0]!.from)!, reason, m.cycle ? 900 : 100, links.flatMap((l) => [l.from, l.to]), `module ${m.from} ${m.to}`, `${m.from} now depends on ${m.to}`, [m.from, m.to]);
   }
   covered.clear();
 
@@ -93,37 +96,40 @@ export function digest(scene: Scene): Item[] {
     const targets = (ls: SceneLink[]): string => list(ls.map((l) => displayName(byKey.get(l.to)!)), 3);
     if (n.state === 'context' && !reshaped) continue;
     const what = n.state === 'removed' ? 'removed' : n.state === 'renamed' ? `renamed from ${n.previousName}` : n.signature ? 'signature changed' : '';
+    const fact = n.edit?.facts[0] ? briefly(n.edit.facts[0]) : '';
     if (hit) {
-      add('attention', n, `${what}, ${callersPhrase(hit.callers)}`, 500 + hit.callers, (hit.who ?? []).map((w) => w.key));
+      propose('attention', n, `${n.signature && fact ? fact : what}, ${callersPhrase(hit.callers)}`, 500 + hit.callers, (hit.who ?? []).map((w) => w.key));
       continue;
     }
     if (reshaped && !isTestPath(n.file)) {
       const phrase = isa.map((l) => `${l.state === 'removed' ? 'no longer ' : 'now '}${relationLabel(l.kind)} ${displayName(byKey.get(l.to)!)}`);
       const sure = isa.some((l) => !l.uncertain);
-      add(sure ? 'attention' : 'structure', n, `inheritance changed: ${sure ? '' : 'probably '}${list(phrase, 3)}`, 200, isa.map((l) => l.to));
+      propose(sure ? 'attention' : 'structure', n, `inheritance changed: ${sure ? '' : 'probably '}${list(phrase, 3)}`, 200, isa.map((l) => l.to));
       continue;
     }
     if (isTestPath(n.file)) {
-      add('detail', n, `in a test: ${n.state === 'changed' ? 'changed' : what || 'new'}`);
+      propose('detail', n, `in a test: ${n.state === 'changed' ? fact || 'changed' : what || 'new'}`);
       continue;
     }
     const member = n.state === 'added' && newTypes.has(`${n.file} ${parentOf(n.qualified)}`) && parentOf(n.qualified) !== n.qualified;
     const neighbours = links.filter((l) => l.state === 'added').map((l) => l.to);
     if (n.state === 'added' && TYPE_KINDS.has(n.kind)) {
-      add('structure', n, `new ${word(n.kind)}`, 80, neighbours);
+      propose('structure', n, `new ${word(n.kind)}`, 80, neighbours);
     } else if (n.state === 'added' && !member && CALLABLE.has(n.kind) && isPublic(n)) {
-      add('structure', n, `new exported ${word(n.kind)}`, 60, neighbours);
+      propose('structure', n, `new exported ${word(n.kind)}`, 60, neighbours);
     } else if (what && isPublic(n)) {
-      add('structure', n, `exported ${word(n.kind)} ${what}, no known callers affected`, 50);
+      propose('structure', n, `exported ${word(n.kind)} ${n.signature && fact ? `changed: ${fact}` : what}, no known callers affected`, 50);
+    } else if (n.state === 'changed' && n.edit?.effect === 'behaviour') {
+      propose('structure', n, fact, 40, neighbours);
     } else if (calledAcross.length) {
       const sure = calledAcross.some((l) => !l.uncertain);
-      add('structure', n, `new call across files: ${sure ? '' : 'probably '}calls ${targets(calledAcross)}`, 20, calledAcross.map((l) => l.to));
+      propose('structure', n, `new call across files: ${sure ? '' : 'probably '}calls ${targets(calledAcross)}`, 20, calledAcross.map((l) => l.to));
     } else if (n.state === 'added') {
-      add('detail', n, member ? `part of new type ${parentOf(n.qualified)}` : `new private ${word(n.kind)}`, 0, neighbours);
+      propose('detail', n, member ? `part of new type ${parentOf(n.qualified)}` : `new private ${word(n.kind)}`, 0, neighbours);
     } else if (n.state === 'changed' && !n.signature) {
-      add('detail', n, 'code inside changed', 0, neighbours);
+      propose('detail', n, fact || 'code inside changed', n.edit?.effect === 'layout' ? -1 : 0, neighbours);
     } else {
-      add('detail', n, `private ${word(n.kind)} ${what}`);
+      propose('detail', n, `private ${word(n.kind)} ${what}`);
     }
   }
 
@@ -133,7 +139,7 @@ export function digest(scene: Scene): Item[] {
     const n = byKey.get(key)!;
     const loose = links.filter((l) => l.state !== 'context' && !covered.has(l.to));
     if (n.state !== 'context' || covered.has(key) || ends.has(key) || loose.length === 0) continue;
-    add('detail', n, 'connections changed', 0, loose.map((l) => l.to));
+    propose('detail', n, 'connections changed', 0, loose.map((l) => l.to));
   }
 
   const rank: Record<Level, number> = { attention: 0, structure: 1, detail: 2 };
@@ -156,7 +162,9 @@ export function itemScene(scene: Scene, item: Item): { scene: Scene; hidden: num
   const keys = new Set(all.slice(0, MAX_PICTURE));
   const links: SceneLink[] = scene.links.filter((l) => keys.has(l.from) && keys.has(l.to));
   for (const w of hit?.who ?? []) {
-    if (keys.has(w.key)) links.push({ from: w.key, to: item.focus, kind: 'CALLS', state: 'context', uncertain: false });
+    // A call the scene already draws, as new or as kept, is not drawn twice.
+    const drawn = links.some((l) => l.kind === 'CALLS' && l.from === w.key && l.to === item.focus && l.state !== 'removed');
+    if (keys.has(w.key) && !drawn) links.push({ from: w.key, to: item.focus, kind: 'CALLS', state: 'context', uncertain: false });
   }
   const picked = [...keys].map((k) => nodes.get(k)!);
   const files = new Set(picked.map((n) => n.file));

@@ -1,10 +1,12 @@
 /**
  * Turns a {@link Scene} into plain sentences, told in the order a person would
  * explain a change: where, what is new, how it connects, what changed, what
- * went away, who may be affected. Fixed templates only — no model.
+ * went away, who may be affected. Fixed templates over facts: what an edit did
+ * comes from edits.ts, what a symbol is for from its doc comment.
  */
 
 import type { Scene, SceneLink, SceneNode } from './capture';
+import type { CodeLine } from './edits';
 
 export type Tone = 'info' | 'added' | 'changed' | 'removed' | 'warn';
 
@@ -12,8 +14,12 @@ export interface Beat {
   tone: Tone;
   title: string;
   text: string;
-  /** The author's own doc comment, quoted. */
+  /** What the symbol is for: the author's doc comment. */
   quote?: string;
+  /** Further facts. */
+  points?: string[];
+  /** Some of the changed lines. */
+  code?: CodeLine[];
   /** Node keys this sentence is about. */
   focus: string[];
   /** Indices into `scene.links`. */
@@ -58,6 +64,18 @@ export function relationLabel(kind: string): string {
   }
 }
 
+/** A fact about `name`: "It now returns 1." reads "run now returns 1." */
+export function factAbout(name: string, fact: string): string {
+  if (fact.startsWith('It ')) return `${name} ${fact.slice(3)}`;
+  if (fact.startsWith('Its ')) return `${name}: its ${fact.slice(4)}`;
+  return `In ${name}: ${fact[0]!.toLowerCase()}${fact.slice(1)}`;
+}
+
+/** Most telling first. */
+const EFFECT_ORDER = { behaviour: 0, other: 1, layout: 2 } as const;
+/** Changed symbols told one by one; the rest share a sentence. */
+const MAX_TOLD = 4;
+
 function verb(l: SceneLink): string {
   return `${l.uncertain ? 'probably ' : ''}${relationLabel(l.kind)}`;
 }
@@ -86,10 +104,19 @@ export function narrate(scene: Scene): Beat[] {
   const used = new Set<number>();
   const beats: Beat[] = [];
   const linksWhere = (pred: (l: SceneLink) => boolean): number[] => scene.links.flatMap((l, i) => (!used.has(i) && pred(l) ? [i] : []));
-  const push = (tone: Tone, title: string, text: string, focus: string[], links: number[] = [], quote?: string): void => {
+  const push = (tone: Tone, title: string, text: string, focus: string[], links: number[] = [], about?: SceneNode, points: string[] = []): void => {
     for (const i of links) used.add(i);
     const ends = links.flatMap((i) => [scene.links[i]!.from, scene.links[i]!.to]);
-    beats.push({ tone, title, text, focus: [...new Set([...focus, ...ends])], links, ...(quote ? { quote } : {}) });
+    beats.push({
+      tone,
+      title,
+      text,
+      focus: [...new Set([...focus, ...ends])],
+      links,
+      ...(about?.doc ? { quote: about.doc } : {}),
+      ...(points.length ? { points } : {}),
+      ...(about?.edit?.code.length ? { code: about.edit.code } : {}),
+    });
   };
   /** "calls a and b and relies on C" for links sharing a source. */
   const clauses = (idx: number[]): string => {
@@ -109,7 +136,7 @@ export function narrate(scene: Scene): Beat[] {
   const introduce = (n: SceneNode): void => {
     const own = linksWhere((l) => l.state === 'added' && l.from === n.key);
     const text = `New ${word(n.kind)} ${displayName(n)}${own.length ? `. It ${clauses(own)}` : ''}.`;
-    push('added', 'New', text, [n.key], own, n.doc);
+    push('added', 'New', text, [n.key], own, n);
   };
   const group = (nodes: SceneNode[]): void => {
     const kinds = new Set(nodes.map((n) => n.kind));
@@ -123,7 +150,7 @@ export function narrate(scene: Scene): Beat[] {
   else others.forEach(introduce);
 
   for (const n of scene.nodes.filter((x) => x.state === 'renamed')) {
-    push('changed', 'Renamed', `${n.previousName} is now called ${displayName(n)}.`, [n.key]);
+    push('changed', 'Renamed', `${n.previousName} is now called ${displayName(n)}.`, [n.key], [], n);
   }
 
   // Rewiring and new or dropped connections, told per source.
@@ -153,16 +180,17 @@ export function narrate(scene: Scene): Beat[] {
   }
 
   const changed = scene.nodes.filter((n) => n.state === 'changed');
-  const resigned = changed.filter((n) => n.signature);
-  for (const n of resigned.slice(0, 4)) {
-    const { before, after } = n.signature!;
-    const text = before && after ? `The signature of ${displayName(n)} changed from ${before} to ${after}.` : `The signature of ${displayName(n)} changed.`;
-    push('changed', 'Changed', text, [n.key], [], n.doc);
+  const order = (n: SceneNode): number => (n.signature ? -1 : EFFECT_ORDER[n.edit?.effect ?? 'other']);
+  const known = changed.filter((n) => n.signature || n.edit?.facts.length || n.edit?.code.length).sort((a, b) => order(a) - order(b));
+  const told = known.slice(0, MAX_TOLD);
+  for (const n of told) {
+    const [first, ...more] = n.edit?.facts ?? [];
+    const { before, after } = n.signature ?? {};
+    const plain = !n.signature ? `The code inside ${displayName(n)} changed.` : before && after ? `The signature of ${displayName(n)} changed from ${before} to ${after}.` : `The signature of ${displayName(n)} changed.`;
+    push('changed', 'Changed', first ? factAbout(displayName(n), first) : plain, [n.key], [], n, more);
   }
-  const bodies = [...changed.filter((n) => !n.signature), ...resigned.slice(4)];
-  if (bodies.length) {
-    push('changed', 'Changed', `The code inside ${list(bodies.map(displayName))} changed.`, bodies.map((n) => n.key));
-  }
+  const rest = changed.filter((n) => !told.includes(n));
+  if (rest.length) push('changed', 'Changed', `The code inside ${list(rest.map(displayName))} ${told.length ? 'also ' : ''}changed.`, rest.map((n) => n.key));
 
   const removed = scene.nodes.filter((n) => n.state === 'removed');
   if (removed.length) {
@@ -172,9 +200,10 @@ export function narrate(scene: Scene): Beat[] {
 
   for (const a of scene.affected.slice(0, 3)) {
     const n = byKey.get(a.key)!;
+    const from = (a.who ?? []).map(displayName);
     const who = a.callers === 1 ? '1 place called' : `${a.callers} places called`;
     const shown = linksWhere((l) => l.state === 'context' && l.to === a.key);
-    push('warn', 'Check', `${who} ${n.previousName ?? displayName(n)} before this change. Make sure ${a.callers === 1 ? 'it still fits' : 'they still fit'}.`, [n.key], shown);
+    push('warn', 'Check', `${who} ${n.previousName ?? displayName(n)} before this change. Make sure ${a.callers === 1 ? 'it still fits' : 'they still fit'}.${from.length ? ` Called from ${list(from)}.` : ''}`, [n.key], shown);
   }
   if (scene.writing.length) push('warn', 'Waiting', `${list(scene.writing.map(baseName))} does not parse yet. It will be shown once it does.`, []);
   if (scene.omitted) push('info', 'Large change', `${scene.omitted} more changed items are not listed.`, []);

@@ -118,6 +118,10 @@ them:
 Rules:
 
 - Captions come from fixed templates, filled with names. No model involved.
+- For an edit inside a body, `edits.ts` compares the old and new lines of that
+  symbol and says what differs ("It now stops early when “!a”."), with up to
+  8 of the changed lines below. If it cannot tell, it says less.
+- Old source is kept in memory only. Recordings hold no source code.
 - If a symbol has a doc comment, quote its first sentence and label it as the
   author's comment. Never invent a purpose.
 - Group small things: "adds 7 helper functions" with an expand control.

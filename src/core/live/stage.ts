@@ -9,7 +9,7 @@ import { narrate, headline, displayName, relationLabel, type Beat } from './narr
 import { itemScene, type Item } from './rank';
 
 export const MAX_BOXES = 12;
-export const BOX = { w: 220, h: 54, gapX: 130, gapY: 56 };
+export const BOX = { w: 240, h: 82, gapX: 130, gapY: 50 };
 
 export interface Box {
   key: string;
@@ -28,7 +28,7 @@ export interface PlayScene {
   at: number;
   headline: string;
   files: string[];
-  nodes: { key: string; name: string; kind: string; file: string; state: string }[];
+  nodes: { key: string; name: string; kind: string; file: string; state: string; purpose?: string }[];
   links: { from: string; to: string; label: string; kind: string; state: string; uncertain: boolean }[];
   beats: (Beat & { stage: Stage })[];
 }
@@ -77,13 +77,13 @@ export function playScene(scene: Scene): PlayScene {
     at: scene.at,
     headline: headline(scene),
     files: scene.files.map((f) => f.path),
-    nodes: scene.nodes.map((n) => ({ key: n.key, name: displayName(n), kind: n.kind, file: n.file, state: n.state })),
+    nodes: scene.nodes.map((n) => ({ key: n.key, name: displayName(n), kind: n.kind, file: n.file, state: n.state, ...(n.doc ? { purpose: n.doc } : {}) })),
     links: scene.links.map((l) => ({ from: l.from, to: l.to, label: relationLabel(l.kind), kind: l.kind, state: l.state, uncertain: l.uncertain })),
     beats: beats.map((b) => ({ ...b, stage: whole ?? layout(scene, b.focus) })),
   };
 }
 
-const LEVEL_TITLE = { attention: 'Needs attention', structure: 'Structure', detail: 'Detail' } as const;
+const LEVEL_TITLE = { attention: 'Needs attention', structure: 'Worth knowing', detail: 'Detail' } as const;
 
 /** One ranked item of a net scene, as something to play: it opens by saying why it surfaced. */
 export function playItem(net: Scene, item: Item): PlayScene {
@@ -91,6 +91,8 @@ export function playItem(net: Scene, item: Item): PlayScene {
   const play = playScene(scene);
   const left = hidden ? ` ${hidden} more neighbours are not drawn.` : '';
   play.headline = `${item.title}: ${item.reason}`;
-  play.beats[0] = { ...play.beats[0]!, tone: item.level === 'attention' ? 'warn' : 'info', title: LEVEL_TITLE[item.level], text: `${play.headline}.${left}` };
+  // The first sentence is about the item itself: say what it is for right there.
+  const doc = scene.nodes.find((n) => n.key === item.focus)?.doc;
+  play.beats[0] = { ...play.beats[0]!, tone: item.level === 'attention' ? 'warn' : 'info', title: LEVEL_TITLE[item.level], text: `${play.headline}.${left}`, ...(doc ? { quote: doc } : {}) };
   return play;
 }

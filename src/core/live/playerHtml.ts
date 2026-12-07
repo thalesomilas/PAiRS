@@ -17,8 +17,10 @@ footer.bar { border-bottom: 0; border-top: 1px solid var(--line); }
 button.tb:focus-visible, .box:focus-visible .node { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); outline-offset: 1px; }
 .box:focus-visible { outline: none; }
 button.tb#rec.on { background: #c0392b; }
+button.tb { white-space: nowrap; }
+.grp { flex-wrap: wrap; }
 select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-background, transparent); border: 1px solid var(--line); border-radius: 5px; height: 22px; }
-#summary { flex: none; max-height: 38%; overflow: auto; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
+#summary { flex: none; max-height: clamp(70px, 24%, 260px); overflow: auto; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
 #summary[hidden], select[hidden], button.tb[hidden] { display: none; }
 #summary h3 { margin: 2px 0 4px; font-size: 12px; color: #b45309; }
 #summary h3.files { color: var(--muted); margin-top: 8px; }
@@ -51,12 +53,23 @@ main { flex: 1; position: relative; min-height: 60px; }
 svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 svg.panning, svg.panning .box { cursor: grabbing; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
-#caption { flex: none; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
+#caption { flex: none; max-height: min(40vh, 300px); overflow-y: auto; box-sizing: border-box; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
 #title { display: inline-block; padding: 1px 10px; border-radius: 11px; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px;
   color: #fff; background: var(--c); box-shadow: 0 1px 6px color-mix(in srgb, var(--c) 40%, transparent); }
 #title:empty { display: none; }
 #text { font-size: 16px; line-height: 1.4; margin-top: 6px; animation: rise .35s ease-out; }
-#quote { margin-top: 6px; color: var(--muted); font-style: italic; }
+#quote { margin-top: 6px; color: var(--muted); }
+#quote:empty { display: none; }
+#quote b { font-style: normal; font-weight: 700; color: var(--fg); margin-right: 6px; }
+#points { font-size: 13px; margin: 6px 0 0; padding-left: 18px; }
+#code { margin-top: 6px; max-height: min(170px, 26vh); overflow: auto; border-radius: 6px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; line-height: 1.45; tab-size: 4; user-select: text; }
+/* Long lines wrap with the sign hanging, so the part that changed is never cut off. */
+#code div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 8px 0 calc(6px + 2ch); text-indent: -2ch; }
+#code .g { display: inline-block; width: 2ch; text-indent: 0; font-weight: 700; }
+#code .add { background: color-mix(in srgb, #15803d 22%, transparent); }
+#code .del { background: color-mix(in srgb, #dc2626 22%, transparent); }
+#code .ctx { color: var(--muted); }
+body.vscode-high-contrast #code .add, body.vscode-high-contrast #code .del { background: none; }
 #scrub { flex: 1; min-width: 80px; accent-color: var(--brand); }
 #count { color: var(--muted); }
 .added { --c: #15803d; }
@@ -66,6 +79,7 @@ svg.panning, svg.panning .box { cursor: grabbing; }
 
 .box { cursor: pointer; transition: transform .6s cubic-bezier(.2,.7,.2,1), opacity .4s; }
 .box .node { width: ${BOX.w}px; height: ${BOX.h}px; margin: ${PAD}px; }
+.why { margin-top: 2px; font-size: 10.5px; line-height: 1.25; color: color-mix(in srgb, var(--fg) 85%, transparent); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
 .box:hover .node { background: color-mix(in srgb, var(--k) 27%, var(--bg)); box-shadow: 0 5px 12px color-mix(in srgb, var(--k) 35%, transparent); }
 .badge { flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: .4px; color: #fff; background: var(--c); border-radius: 8px; padding: 1px 6px; }
 .badge:empty { display: none; }
@@ -144,7 +158,7 @@ const SCRIPT = `
 
   function clearStage() {
     edgeLayer.textContent = ''; boxLayer.textContent = '';
-    boxes = {}; seen = {}; view = null; drawn = null; manual = false;
+    boxes = {}; seen = {}; view = null; drawn = null; manual = false; lastNear = null;
     legend([]); svg.classList.remove('hl');
   }
 
@@ -161,8 +175,9 @@ const SCRIPT = `
     var dot = n.kind === 'module' ? -1 : n.name.lastIndexOf('.');
     div('nm', dot > 0 && n.name.length > 20 ? n.name.slice(dot) : n.name, txt);
     div('loc', n.kind + ' · ' + n.file.slice(n.file.lastIndexOf('/') + 1), txt);
+    if (n.purpose) div('why', n.purpose, txt);
     div('badge', BADGE[n.state], node);
-    el('title', {}, g).textContent = n.name + ' — ' + n.file + ' (click to open)';
+    el('title', {}, g).textContent = n.name + ' — ' + n.file + ' (click to open)' + (n.purpose ? '\\n' + n.purpose : '');
     g.addEventListener('mouseenter', function () { highlight(n.key); });
     g.addEventListener('mouseleave', function () { highlight(null); });
     var open = function () { vscode.postMessage({ type: 'open', scene: scenes[si].id, key: n.key }); };
@@ -172,22 +187,23 @@ const SCRIPT = `
     return g;
   }
 
-  function route(a, b) {
+  // The offset moves an arrow aside when several run between the same two boxes, so that they and their labels do not lie on top of each other.
+  function route(a, b, off) {
     if (Math.abs(a.x - b.x) < 1) {
       if (Math.abs(a.y - b.y) <= ROW + 1) {
         var down = b.y > a.y;
-        return { d: 'M' + (a.x + W / 2) + ' ' + (a.y + (down ? H : 0)) + ' L' + (b.x + W / 2) + ' ' + (b.y + (down ? 0 : H)), mx: a.x + W / 2, my: (a.y + b.y + H) / 2, ex: b.x + W / 2, ey: b.y + (down ? 0 : H), ang: down ? 90 : -90 };
+        return { d: 'M' + (a.x + W / 2 + off) + ' ' + (a.y + (down ? H : 0)) + ' L' + (b.x + W / 2 + off) + ' ' + (b.y + (down ? 0 : H)), mx: a.x + W / 2, my: (a.y + b.y + H) / 2 + off, ex: b.x + W / 2 + off, ey: b.y + (down ? 0 : H), ang: down ? 90 : -90 };
       }
-      return { d: 'M' + a.x + ' ' + (a.y + H / 2) + ' C' + (a.x - 70) + ' ' + (a.y + H / 2) + ' ' + (b.x - 70) + ' ' + (b.y + H / 2) + ' ' + b.x + ' ' + (b.y + H / 2), mx: a.x - 52, my: (a.y + b.y + H) / 2, ex: b.x, ey: b.y + H / 2, ang: 0 };
+      return { d: 'M' + a.x + ' ' + (a.y + H / 2 + off) + ' C' + (a.x - 70) + ' ' + (a.y + H / 2 + off) + ' ' + (b.x - 70) + ' ' + (b.y + H / 2 + off) + ' ' + b.x + ' ' + (b.y + H / 2 + off), mx: a.x - 52, my: (a.y + b.y + H) / 2 + off, ex: b.x, ey: b.y + H / 2 + off, ang: 0 };
     }
-    var right = b.x > a.x, sx = a.x + (right ? W : 0), tx = b.x + (right ? 0 : W), sy = a.y + H / 2, ty = b.y + H / 2, c = (tx - sx) / 2;
+    var right = b.x > a.x, sx = a.x + (right ? W : 0), tx = b.x + (right ? 0 : W), sy = a.y + H / 2 + off, ty = b.y + H / 2 + off, c = (tx - sx) / 2;
     return { d: 'M' + sx + ' ' + sy + ' C' + (sx + c) + ' ' + sy + ' ' + (tx - c) + ' ' + ty + ' ' + tx + ' ' + ty, mx: (sx + tx) / 2, my: (sy + ty) / 2, ex: tx, ey: ty, ang: right ? 0 : 180 };
   }
 
-  function makeEdge(l, a, b, fresh) {
+  function makeEdge(l, a, b, fresh, off) {
     var g = el('g', { 'class': 'edge ' + l.state + (l.uncertain ? ' uncertain' : '') + (fresh ? ' draw' : ''), 'data-from': l.from, 'data-to': l.to }, edgeLayer);
     if (l.state !== 'removed') g.style.setProperty('--r', 'var(--r-' + relOf(l.kind) + ')');
-    var r = route(a, b);
+    var r = route(a, b, off);
     var line = el('path', { 'class': 'line', d: r.d }, g);
     // Unit length lets a solid new arrow draw itself; dashed ones keep real lengths.
     if (l.state === 'added' && !l.uncertain) line.setAttribute('pathLength', '1');
@@ -211,14 +227,21 @@ const SCRIPT = `
     });
   }
 
+  var lastNear = null;
+  // Frame the boxes in the shape of the space the diagram really has, and never
+  // magnify beyond 1.25x: in a narrow side panel a fixed 700x360 frame would
+  // shrink the writing on the boxes to nothing.
   function camera(boxesInView) {
+    lastNear = boxesInView;
     if (manual) return;
     var xs = boxesInView.map(function (b) { return b.x; }), ys = boxesInView.map(function (b) { return b.y; });
-    var x = Math.min.apply(null, xs) - 90, y = Math.min.apply(null, ys) - 50;
-    var w = Math.max.apply(null, xs) + W + 90 - x, h = Math.max.apply(null, ys) + H + 50 - y;
-    if (w < 700) { x -= (700 - w) / 2; w = 700; }
-    if (h < 360) { y -= (360 - h) / 2; h = 360; }
-    var target = [x, y, w, h], from = view || target, start = null;
+    var x0 = Math.min.apply(null, xs) - 90, y0 = Math.min.apply(null, ys) - 28;
+    var w = Math.max.apply(null, xs) + W + 90 - x0, h = Math.max.apply(null, ys) + H + 28 - y0;
+    var cx = x0 + w / 2, cy = y0 + h / 2;
+    var cw = svg.clientWidth || 700, ch = svg.clientHeight || 360, ar = cw / ch;
+    if (w / h < ar) w = h * ar; else h = w / ar;
+    if (cw / w > 1.25) { w = cw / 1.25; h = ch / 1.25; }
+    var target = [cx - w / 2, cy - h / 2, w, h], from = view || target, start = null;
     cancelAnimationFrame(frame);
     function step(t) {
       if (start === null) start = t;
@@ -229,6 +252,8 @@ const SCRIPT = `
     }
     frame = requestAnimationFrame(step);
   }
+
+  if (typeof ResizeObserver === 'function') new ResizeObserver(function () { if (lastNear && !manual) camera(lastNear); }).observe(svg);
 
   // Mouse wheel zooms around the pointer, dragging pans, double-click on the
   // background re-frames. Once the user has moved the view the camera stays put
@@ -288,7 +313,7 @@ const SCRIPT = `
     emptyCard();
     mark();
     $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
-    if (!s) { $('more').hidden = true; clearStage(); ['title', 'text', 'quote', 'files', 'count'].forEach(function (id) { $(id).textContent = ''; }); return; }
+    if (!s) { $('more').hidden = true; clearStage(); ['title', 'text', 'quote', 'files', 'count', 'points', 'code'].forEach(function (id) { $(id).textContent = ''; }); $('points').hidden = $('code').hidden = true; return; }
     var beat = s.beats[bi], whole = bi === 0;
     if (drawn !== s) { clearStage(); drawn = s; }
     var byKey = {}; s.nodes.forEach(function (n) { byKey[n.key] = n; });
@@ -313,9 +338,15 @@ const SCRIPT = `
     var now = {}; beat.links.forEach(function (n) { now[n] = true; });
     var drawnNow = {};
     edgeLayer.textContent = '';
+    var pairs = {}, pairOf = function (l) { return l.from < l.to ? l.from + '|' + l.to : l.to + '|' + l.from; };
     s.links.forEach(function (l, n) {
       if (!(whole || told[n]) || !at[l.from] || !at[l.to]) return;
-      var g = makeEdge(l, at[l.from], at[l.to], !seen[n]);
+      (pairs[pairOf(l)] = pairs[pairOf(l)] || []).push(n);
+    });
+    s.links.forEach(function (l, n) {
+      if (!(whole || told[n]) || !at[l.from] || !at[l.to]) return;
+      var same = pairs[pairOf(l)];
+      var g = makeEdge(l, at[l.from], at[l.to], !seen[n], (same.indexOf(n) - (same.length - 1) / 2) * 16);
       if (!whole && !now[n]) g.classList.add('dim');
       drawnNow[n] = true;
     });
@@ -333,10 +364,33 @@ const SCRIPT = `
     text.textContent = beat.text + (beat.stage.hidden ? ' (' + beat.stage.hidden + ' more not drawn; the stage holds ${MAX_BOXES}.)' : '');
     text.style.animation = 'none'; void text.offsetWidth; text.style.animation = '';
     $('title').textContent = beat.title;
-    $('quote').textContent = beat.quote ? '“' + beat.quote + '”  — from its comment' : '';
+    quote(beat);
+    var pts = $('points');
+    pts.textContent = '';
+    (beat.points || []).forEach(function (p) { var li = document.createElement('li'); li.textContent = p; pts.appendChild(li); });
+    pts.hidden = !pts.firstChild;
+    var code = $('code');
+    code.textContent = '';
+    (beat.code || []).forEach(function (l) {
+      var d = document.createElement('div'), gutter = document.createElement('span');
+      d.className = l.sign === '+' ? 'add' : l.sign === '-' ? 'del' : 'ctx';
+      gutter.className = 'g'; gutter.textContent = l.sign;
+      d.appendChild(gutter); d.appendChild(document.createTextNode(l.text)); d.title = l.text;
+      code.appendChild(d);
+    });
+    code.hidden = !code.firstChild;
     $('files').textContent = s.files.join(', ');
     $('files').title = s.files.join('\\n');
     count();
+  }
+
+  function quote(beat) {
+    var q = $('quote');
+    q.textContent = '';
+    if (!beat.quote) return;
+    var k = document.createElement('b'), t = document.createElement('span');
+    k.textContent = 'What it is for:'; t.textContent = beat.quote + ' (from its comment)';
+    q.appendChild(k); q.appendChild(t);
   }
 
   function count() {
@@ -506,9 +560,10 @@ const SCRIPT = `
   function schedule() {
     clearTimeout(timer);
     if (!playing || hover || atEnd()) return;
-    var len = scenes[si].beats[bi].text.length, behind = scenes.length - 1 - si;
+    var beat = scenes[si].beats[bi], len = beat.text.length, behind = scenes.length - 1 - si;
     var hurry = replay || net ? 1 : behind > 6 ? 3 : behind > 2 ? 1.8 : 1;
-    timer = setTimeout(function () { move(1); }, Math.min(5500, Math.max(1800, 1100 + len * 40)) / speed / hurry);
+    var extra = (beat.code ? beat.code.length * 450 : 0) + (beat.points ? beat.points.length * 900 : 0);
+    timer = setTimeout(function () { move(1); }, (Math.min(5500, Math.max(1800, 1100 + len * 40)) + extra) / speed / hurry);
   }
   function show() { render(); schedule(); }
   function move(d) {
@@ -646,7 +701,7 @@ export function playerHtml(nonce: string, cspSource: string): string {
   <div id="more" hidden></div>
   <div id="empty"><div class="card"><div class="spark">✦</div><h2 id="emptyTitle">Waiting for changes</h2><div id="emptyText">Edit and save a source file, and what changed in the structure of the code plays here.</div><div class="tips">Click a box to open it · <kbd>Space</kbd> pauses · <kbd>←</kbd> <kbd>→</kbd> step</div></div></div>
 </main>
-<div id="caption" class="info" aria-live="polite"><div id="title"></div><div id="text"></div><div id="quote"></div></div>
+<div id="caption" class="info" aria-live="polite"><div id="title"></div><div id="text"></div><div id="quote"></div><ul id="points" hidden></ul><div id="code" hidden></div></div>
 <footer class="bar">
   <button class="tb" id="prev" title="Previous (left arrow)">⏮</button><button class="tb on" id="play" title="Play or pause (space)">❚❚ Pause</button><button class="tb" id="next" title="Next (right arrow)">⏭</button>
   <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Choose a change">

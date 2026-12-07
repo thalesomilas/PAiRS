@@ -7,8 +7,8 @@ import { ExtractorImpl } from '../indexer/extractorImpl';
 import { IndexerImpl } from '../indexer/codeIndexerImpl';
 import { nodeListWorkspaceFiles, nodeReadFile } from '../indexer/nodeFsDeps';
 import { fileQuerySource, ParserRegistryImpl } from '../indexer/parserRegistryImpl';
-import { ChangeTracker, type Scene, type Since } from './capture';
-import { digest, itemScene, MAX_PICTURE } from './rank';
+import { ChangeTracker, type Scene, type SceneLink, type SceneNode, type Since } from './capture';
+import { digest, itemScene, MAX_PICTURE, type Item } from './rank';
 import { buildReview, OVERVIEW_FROM } from './review';
 import { MAX_BOXES } from './stage';
 import { sourceReader } from './worktrees';
@@ -92,7 +92,7 @@ describe('ranking', () => {
     const { save, tracker, items } = await setup();
     await save({ 'src/auth/auth.ts': AUTH.replace('user: string', 'user: string, password: string') });
     const [first] = await items();
-    expect(`${first!.level}: ${first!.title}: ${first!.reason}`).toBe('attention: login: signature changed, 2 unchanged callers');
+    expect(`${first!.level}: ${first!.title}: ${first!.reason}`).toBe('attention: login: now also needs “password” from its callers, 2 unchanged callers');
     const picture = itemScene((await tracker.net('reviewed'))!, first!);
     expect(picture.scene.nodes.map((n) => n.name).sort()).toEqual(['login', 'menu', 'render']);
     expect(picture.scene.links.filter((l) => l.state === 'context')).toHaveLength(2);
@@ -117,8 +117,8 @@ describe('ranking', () => {
     });
     expect(await lines(items())).toEqual([
       'structure: Pool: new class',
+      'structure: open: now returns “2” instead of “1”',
       'detail: check: in a test: new',
-      'detail: open: code inside changed',
       'detail: tidy: new private function',
     ]);
   });
@@ -132,6 +132,23 @@ describe('ranking', () => {
     const picture = itemScene((await tracker.net('reviewed'))!, item);
     expect(picture.scene.nodes.length).toBe(MAX_PICTURE);
     expect(picture.hidden).toBeGreaterThan(0);
+  });
+});
+
+describe('picture of an item', () => {
+  const node = (key: string, state: SceneNode['state']): SceneNode => ({ key, name: key, kind: 'function', file: `${key}.ts`, state }) as SceneNode;
+  const scene = (links: SceneLink[]): Scene =>
+    ({ v: 1, id: 's', at: 0, files: [], nodes: [node('t', 'changed')], links, affected: [{ key: 't', callers: 1, who: [node('c', 'context')] }], writing: [], omitted: 0 }) as Scene;
+  const item = { id: 'i', focus: 't', keys: ['t', 'c'] } as unknown as Item;
+  const calls = (s: Scene) => itemScene(s, item).scene.links.filter((l) => l.kind === 'CALLS' && l.state !== 'removed');
+
+  it('adds no second call for a pair the scene already draws', () => {
+    expect(calls(scene([{ from: 'c', to: 't', kind: 'CALLS', state: 'added', uncertain: false }]))).toHaveLength(1);
+    expect(calls(scene([]))).toHaveLength(1);
+  });
+
+  it('still draws the kept call when the only link of the pair is a removed one', () => {
+    expect(calls(scene([{ from: 'c', to: 't', kind: 'CALLS', state: 'removed', uncertain: false }]))).toHaveLength(1);
   });
 });
 
@@ -201,8 +218,8 @@ describe('review', () => {
     expect(review.view.items.map((i) => `${i.level} ${i.title} ${i.source}`)).toEqual(['attention login 1', 'structure Pool 0']);
     expect(review.view.counts).toEqual({ attention: 1, structure: 1, detail: 0 });
     expect(review.view.plays.map((p) => p.id)).toEqual([review.view.items[0]!.id]);
-    expect(review.view.plays[0]!.headline).toBe('agent (feature) · login: signature changed, 2 unchanged callers');
-    expect(review.play(review.view.items[1]!.id)!.beats[0]!.title).toBe('Structure');
+    expect(review.view.plays[0]!.headline).toBe('agent (feature) · login: now takes “id: number” in place of “user: string”, 2 unchanged callers');
+    expect(review.play(review.view.items[1]!.id)!.beats[0]!.title).toBe('Worth knowing');
     expect(review.find(review.view.items[1]!.id)!.source).toBe('/a');
   });
 });

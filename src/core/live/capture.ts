@@ -8,10 +8,12 @@
  */
 
 import * as crypto from 'node:crypto';
+import * as zlib from 'node:zlib';
 import type { CodeStore } from '../../store/graph/codeStore';
 import { isTestPath, type EdgeKind, type SymbolKind } from '../indexer/types';
 import { moduleKeyOf } from '../analyze/moduleMap';
 import { typePatterns } from '../analyze/classDiagram';
+import { describeEdit, describeSignature, MAX_FACTS, newCode, openingLines, type Edit, type NewCode } from './edits';
 
 export type ReadSource = (file: string) => string | null;
 export type ChangeState = 'added' | 'removed' | 'changed' | 'renamed' | 'context';
@@ -29,6 +31,8 @@ export interface SceneNode {
   signature?: { before: string; after: string };
   /** First sentence of the author's doc comment. */
   doc?: string;
+  /** What happened to its code. Quotes source, so it is never recorded. */
+  edit?: Edit;
   /** Visible outside its file, where the language says so. */
   exported?: boolean;
   /** Likely design patterns a type gained or lost against the baseline (a hint, not a verdict). */
@@ -82,7 +86,7 @@ export interface Scene {
   omitted: number;
 }
 
-interface Sym extends Omit<SceneNode, 'state' | 'previousName' | 'signature'> {
+interface Sym extends Omit<SceneNode, 'state' | 'previousName' | 'signature' | 'edit'> {
   endLine: number;
   signature: string;
   hash?: string;
@@ -108,6 +112,8 @@ interface FileSnapshot {
   exists: boolean;
   broken: boolean;
   symbols: Map<string, Sym>;
+  /** The source that goes with `symbols`, deflated. */
+  text?: Buffer;
 }
 
 const RELATION_KINDS: readonly EdgeKind[] = ['EXTENDS', 'IMPLEMENTS', 'CALLS', 'READS', 'WRITES', 'REFERENCES', 'DEPENDS_ON', 'IMPORTS'];
@@ -116,6 +122,11 @@ const KIND_LIST = RELATION_KINDS.map((k) => `'${k}'`).join(', ');
 const BURST_LIMITS = { nodes: 150, links: 300 };
 const NET_LIMITS = { nodes: 3000, links: 6000 };
 const MAX_CALLERS_NAMED = 6;
+/** Deflated source kept per tracker to describe edits; files beyond it are tracked by hash alone. */
+const MAX_TEXT_BYTES = 16 * 1024 * 1024;
+const MAX_TEXT_FILE = 1024 * 1024;
+/** New functions searched for code that was moved into them. */
+const MAX_FRESH = 200;
 
 /** Files as they were before they first changed after some point in time. */
 interface Mark {
@@ -148,7 +159,14 @@ interface Comparison {
   after: Map<string, Sym>;
   beforeLinks: Map<string, Link>;
   afterLinks: Map<string, Link>;
+  /** A symbol's own lines, or undefined when the source is not at hand. */
+  linesBefore: OwnLines;
+  linesAfter: OwnLines;
+  /** Whether a compared file still holds a name; undefined when its source is not at hand. */
+  mentions: (file: string, name: string) => boolean | undefined;
 }
+
+type OwnLines = (s: Sym) => string[] | undefined;
 
 const symKey = (kind: string, file: string, qualified: string): string => `${kind} ${file} ${qualified}`;
 const linkKey = (l: Link): string => `${l.kind} ${l.from.key} ${l.to.key}`;
@@ -163,26 +181,44 @@ export function firstSentence(doc: string | null): string | undefined {
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;
 }
 
-/**
- * Hash of a symbol's own lines: its children are left out (a changed method is
- * not also a changed class), its name is masked (so a rename keeps the hash),
- * and indentation and blank lines do not count.
- */
-function bodyHash(lines: string[], start: number, end: number, name: string, children: [number, number][]): string {
+/** A symbol's lines without those of its children: a changed method is not also a changed class. */
+function ownLines(lines: readonly string[], sym: Sym, spans: readonly Sym[]): string[] {
+  const children = spans.filter((c) => c !== sym && c.line >= sym.line && c.endLine <= sym.endLine && c.endLine - c.line < sym.endLine - sym.line);
   const own: string[] = [];
-  for (let n = start; n <= end && n <= lines.length; n++) {
-    if (children.some(([a, b]) => n >= a && n <= b)) continue;
-    const t = lines[n - 1]!.trim();
-    if (t) own.push(t);
+  for (let n = sym.line; n <= sym.endLine && n <= lines.length; n++) {
+    if (!children.some((c) => n >= c.line && n <= c.endLine)) own.push(lines[n - 1]!);
   }
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const text = own.join('\n').replace(new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, 'g'), '\u0001');
+  return own;
+}
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Hash of a symbol's own lines: its name is masked (so a rename keeps the hash), and indentation and blank lines do not count. */
+function bodyHash(lines: readonly string[], name: string): string {
+  const own = lines.map((l) => l.trim()).filter(Boolean);
+  const text = own.join('\n').replace(new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g'), '\u0001');
   return crypto.createHash('sha1').update(text).digest('hex');
+}
+
+/** Looks up own lines in kept sources. Lines that do not match the symbol's hash belong to another version and are refused. */
+function linesFrom(files: ReadonlyMap<string, FileSnapshot>): OwnLines {
+  const split = new Map<string, { lines: string[]; spans: Sym[] }>();
+  return (s) => {
+    const snap = files.get(s.file);
+    if (!snap?.text || !s.hash) return undefined;
+    let f = split.get(s.file);
+    if (!f) split.set(s.file, (f = { lines: zlib.inflateRawSync(snap.text).toString('utf8').split('\n'), spans: [...snap.symbols.values()] }));
+    const own = ownLines(f.lines, snap.symbols.get(s.key)!, f.spans);
+    return bodyHash(own, s.name) === s.hash ? own : undefined;
+  };
 }
 
 export class ChangeTracker {
   /** Last seen body hashes per file; the disk no longer has the old text once we hear of a change. */
   private bodies = new Map<string, Map<string, string>>();
+  /** The source each entry of `bodies` was made from, deflated. */
+  private texts = new Map<string, Buffer>();
+  private textBytes = 0;
   /** The current burst. */
   private burst = newMark();
   /** Long-lived baselines for the net view. */
@@ -223,6 +259,7 @@ export class ChangeTracker {
       for (const file of files) {
         if (this.burst.files.has(file)) continue;
         const snap = await this.snapshot(file);
+        snap.text = this.texts.get(file);
         const known = this.bodies.get(file);
         for (const [k, s] of snap.symbols) s.hash = known?.get(k);
         const links = await this.links(file);
@@ -259,6 +296,7 @@ export class ChangeTracker {
       }
       const scene = buildScene(diff, BURST_LIMITS);
       if (scene.nodes.length === 0 && scene.links.length === 0 && diff.writing.length === 0) return null;
+      await this.annotateContext(scene);
       const at = this.now();
       return { v: 1, id: `${at}-${++this.seq}`, at, files: diff.files, writing: diff.writing, ...scene };
     });
@@ -274,9 +312,25 @@ export class ChangeTracker {
       const scene = buildScene(diff, NET_LIMITS);
       if (scene.nodes.length === 0 && scene.links.length === 0 && diff.writing.length === 0) return null;
       await this.annotatePatterns(scene.nodes, this.marks[since]);
+      await this.annotateContext(scene);
       const modules = await this.newModuleDependencies(scene.links, scene.nodes);
       return { v: 1, id: `net-${since}`, at: this.now(), files: diff.files, writing: diff.writing, modules, ...scene };
     });
+  }
+
+  /** Unchanged symbols come from edges, which do not carry what a symbol says about itself. */
+  private async annotateContext(scene: Pick<Scene, 'nodes' | 'affected'>): Promise<void> {
+    const byFile = new Map<string, SceneNode[]>();
+    for (const n of [...scene.nodes, ...scene.affected.flatMap((a) => a.who ?? [])]) {
+      if (n.state === 'context' && n.kind !== 'module') byFile.set(n.file, [...(byFile.get(n.file) ?? []), n]);
+    }
+    for (const [file, nodes] of byFile) {
+      const { symbols } = await this.snapshot(file);
+      for (const n of nodes) {
+        const s = symbols.get(n.key);
+        if (s?.doc) n.doc = s.doc;
+      }
+    }
   }
 
   /** Likely pattern names of one stored type, or null if it is not there. */
@@ -353,7 +407,21 @@ export class ChangeTracker {
 
   /** `hashesOf` gives the body hashes that go with a file's current symbols. */
   private async compare(base: Mark, hashesOf: (file: string, now: FileSnapshot) => Map<string, string>): Promise<Comparison> {
-    const out: Comparison = { files: [], writing: [], before: new Map(), after: new Map(), beforeLinks: new Map(), afterLinks: new Map() };
+    const current = new Map<string, FileSnapshot>();
+    const out: Comparison = {
+      files: [],
+      writing: [],
+      before: new Map(),
+      after: new Map(),
+      beforeLinks: new Map(),
+      afterLinks: new Map(),
+      linesBefore: linesFrom(base.files),
+      linesAfter: linesFrom(current),
+      mentions: (file, name) => {
+        const text = current.get(file)?.text;
+        return text && new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(zlib.inflateRawSync(text).toString('utf8'));
+      },
+    };
     const settled = new Set<string>();
     for (const [file, was] of base.files) {
       const now = await this.snapshot(file);
@@ -363,6 +431,8 @@ export class ChangeTracker {
       }
       settled.add(file);
       const hashes = hashesOf(file, now);
+      now.text = this.texts.get(file);
+      current.set(file, now);
       for (const [k, s] of now.symbols) out.after.set(k, { ...s, hash: hashes.get(k) });
       for (const [k, s] of was.symbols) out.before.set(k, s);
       for (const l of await this.links(file)) out.afterLinks.set(linkKey(l), l);
@@ -454,6 +524,7 @@ export class ChangeTracker {
       let key = symKey(kind, file, qualified);
       for (let i = 2; symbols.has(key); i++) key = `${symKey(kind, file, qualified)} ${i}`;
       const doc = firstSentence(r.doc == null ? null : String(r.doc));
+      const signature = r.signature == null ? '' : String(r.signature);
       symbols.set(key, {
         key,
         name: String(r.name),
@@ -462,7 +533,7 @@ export class ChangeTracker {
         file,
         line: Number(r.startLine),
         endLine: Number(r.endLine),
-        signature: r.signature == null ? '' : String(r.signature),
+        signature,
         ...(doc ? { doc } : {}),
         ...(Number(r.exported) === 1 ? { exported: true } : {}),
       });
@@ -472,17 +543,22 @@ export class ChangeTracker {
 
   private hashes(file: string, snap: FileSnapshot): Map<string, string> {
     const out = new Map<string, string>();
-    const source = snap.symbols.size ? this.read(file) : null;
+    const source = snap.exists ? this.read(file) : null;
+    this.keepText(file, source);
     if (source === null) return out;
     const lines = source.split('\n');
     const spans = [...snap.symbols.values()];
-    for (const sym of spans) {
-      const children = spans
-        .filter((c) => c !== sym && c.line >= sym.line && c.endLine <= sym.endLine && c.endLine - c.line < sym.endLine - sym.line)
-        .map((c): [number, number] => [c.line, c.endLine]);
-      out.set(sym.key, bodyHash(lines, sym.line, sym.endLine, sym.name, children));
-    }
+    for (const sym of spans) out.set(sym.key, bodyHash(ownLines(lines, sym, spans), sym.name));
     return out;
+  }
+
+  private keepText(file: string, source: string | null): void {
+    this.textBytes -= this.texts.get(file)?.length ?? 0;
+    this.texts.delete(file);
+    if (source === null || source.length > MAX_TEXT_FILE || this.textBytes >= MAX_TEXT_BYTES) return;
+    const text = zlib.deflateRawSync(source, { level: 1 });
+    this.texts.set(file, text);
+    this.textBytes += text.length;
   }
 
   private async links(file: string): Promise<Link[]> {
@@ -519,7 +595,7 @@ const contextNode = ({ key, name, qualified, kind, file, line }: End): SceneNode
 
 /** What differs between the two sides of a comparison. */
 function buildScene(
-  { before, after, beforeLinks, afterLinks }: Comparison,
+  { files, before, after, beforeLinks, afterLinks, linesBefore, linesAfter, mentions }: Comparison,
   limits: { nodes: number; links: number }
 ): Pick<Scene, 'nodes' | 'links' | 'affected' | 'omitted'> {
   const added = [...after.values()].filter((s) => !before.has(s.key));
@@ -546,14 +622,46 @@ function buildScene(
       changed.set(s.key, node(s, 'changed', resigned ? { signature: { before: was.signature, after: s.signature } } : {}));
     }
   }
+  // Code that left a function for a new one is moved, not gone.
+  const fresh: NewCode[] = [];
+  for (const s of added) {
+    const lines = fresh.length < MAX_FRESH && changed.get(s.key)?.state === 'added' && (s.kind === 'function' || s.kind === 'method') && linesAfter(s);
+    if (lines) fresh.push(newCode(s.name, lines, s.file));
+  }
+  for (const n of [...changed.values()].slice(0, limits.nodes)) {
+    const now = after.get(n.key);
+    if (!now || n.state === 'renamed') continue;
+    const lines = linesAfter(now);
+    if (!lines) continue;
+    if (n.state === 'added') {
+      n.edit = { facts: [], code: openingLines(lines), effect: 'other' };
+      continue;
+    }
+    const was = before.get(n.key)!;
+    const old = linesBefore(was);
+    if (!old) continue;
+    n.edit = describeEdit(old, lines, n.file, fresh);
+    // The members of a type are symbols of their own.
+    if (n.edit.effect === 'layout' && n.kind !== 'function' && n.kind !== 'method') n.edit.facts = ['Outside its members, only comments or layout changed.'];
+    const told = n.signature ? describeSignature(was.signature, now.signature, n.file) : [];
+    // The signature says it better than the line it stands on.
+    if (n.signature) n.edit = { ...n.edit, facts: [...told, ...n.edit.facts].slice(0, MAX_FACTS), effect: 'behaviour' };
+  }
 
+  const gone = new Set(files.filter((f) => f.status === 'removed').map((f) => f.path));
   // Incoming calls to what changed, counted before the old links disappear.
   const callers = new Map<string, Map<string, End>>();
   for (const l of beforeLinks.values()) {
     if (l.kind !== 'CALLS' || l.uncertain || l.from.key === l.to.key || changed.has(l.from.key)) continue;
+    // A caller whose file went away took its call with it.
+    if (gone.has(l.from.file)) continue;
+    // A file's top-level code is no symbol that can be seen to change: look for the name itself.
+    if (l.from.kind === 'module' && changed.get(l.to.key)?.state === 'removed' && mentions(l.from.file, l.to.name) === false) continue;
     const key = renames.get(l.to.key) ?? l.to.key;
     const n = changed.get(key);
     if (!n || !(n.state === 'removed' || n.state === 'renamed' || n.signature)) continue;
+    // Only a signature change leaves the call in place to be checked; a dropped call is not affected.
+    if (n.state === 'changed' && !afterLinks.has(linkKey(l))) continue;
     callers.set(key, (callers.get(key) ?? new Map()).set(l.from.key, l.from));
   }
 

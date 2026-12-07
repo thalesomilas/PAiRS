@@ -19,7 +19,7 @@ export interface ReviewItem {
   level: Level;
   title: string;
   reason: string;
-  test: boolean;
+  inTest: boolean;
   /** Node key of the symbol the item is about, to jump to. */
   focus: string;
   /** File the item is about, to group the list by. */
@@ -100,6 +100,8 @@ function overviewOf(items: readonly Item[], scope: string): ModuleRow[] {
 }
 
 const OVERALL = 'overall';
+/** The changes the whole picture names. */
+const MAX_POINTS = 4;
 /** Changes from this many items on get a whole-session picture. */
 export const OVERALL_FROM = 2;
 
@@ -146,7 +148,8 @@ function overallPlay(id: string, net: Scene, items: readonly Item[], since: Sinc
   const text = `${total} changed symbol${total === 1 ? '' : 's'} in ${net.files.length} file${net.files.length === 1 ? '' : 's'} ${since === 'session' ? 'this session' : 'since you last looked'}${parts.length ? ` (${parts.join(', ')})` : ''}${attention ? `, ${attention} needing attention` : ''}.${more}${patterns}`;
   play.id = id;
   play.headline = 'Whole picture';
-  play.beats = [{ tone: attention ? 'warn' : 'info', title: 'Whole picture', text, focus: keys, links: scene.links.map((_, i) => i), stage: layout(scene, keys) }];
+  const points = items.slice(0, MAX_POINTS).map((i) => `${i.title}: ${i.reason}`);
+  play.beats = [{ tone: attention ? 'warn' : 'info', title: 'Whole picture', text, points, focus: keys, links: scene.links.map((_, i) => i), stage: layout(scene, keys) }];
   return play;
 }
 
@@ -160,12 +163,12 @@ export function buildReview(sources: readonly ReviewSource[], since: Since, scop
   const listed: Record<Level, number> = { attention: 0, structure: 0, detail: 0 };
   const items: ReviewItem[] = [];
   for (const e of all) {
-    const { level, title, reason, test } = e.item;
+    const { level, title, reason, inTest } = e.item;
     counts[level]++;
     if (listed[level] >= MAX_LISTED) continue;
     listed[level]++;
     const file = e.net.nodes.find((n) => n.key === e.item.focus)?.file ?? e.net.files[0]?.path ?? '';
-    items.push({ id: e.id, level, title, reason, test, file, focus: e.item.focus, source: e.index });
+    items.push({ id: e.id, level, title, reason, inTest, file, focus: e.item.focus, source: e.index });
   }
   const byId = new Map(every.map((e) => [e.id, e]));
   // The source with the most changes in scope gets the whole-session picture.
@@ -194,7 +197,7 @@ export function buildReview(sources: readonly ReviewSource[], since: Since, scop
       items,
       counts,
       files: sources.reduce((n, s) => n + (s.net?.files.length ?? 0), 0),
-      tests: all.filter((e) => e.item.level === 'detail' && e.item.test).length,
+      tests: all.filter((e) => e.item.level === 'detail' && e.item.inTest).length,
       writing: sources.flatMap((s) => s.net?.writing ?? []),
       unlisted: all.length - items.length + sources.reduce((n, s) => n + (s.net?.omitted ?? 0), 0),
       plays: [...items.filter((i) => i.level === 'attention').slice(0, MAX_PLAYS).map((i) => play(i.id)!), ...(overall ? [overall] : [])],

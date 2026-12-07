@@ -18,7 +18,8 @@ export interface RecordingHeader {
 
 export const recordingName = (startedAt: number): string => `${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}${RECORDING_EXT}`;
 export const headerLine = (startedAt: number): string => `${JSON.stringify({ pairsRecording: RECORDING_VERSION, startedAt })}\n`;
-export const sceneLine = (scene: Scene): string => `${JSON.stringify(scene)}\n`;
+/** `edit` quotes source code and stays out. */
+export const sceneLine = (scene: Scene): string => `${JSON.stringify(scene, (k, v: unknown) => (k === 'edit' ? undefined : v))}\n`;
 
 function isScene(v: unknown): v is Scene {
   const s = v as Partial<Scene> | null;

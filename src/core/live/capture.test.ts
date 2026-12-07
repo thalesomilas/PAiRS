@@ -83,6 +83,36 @@ describe('change capture', () => {
     expect(text).toContain('1 place called old before this change.');
   });
 
+  it('does not count a caller whose call went away with it', async () => {
+    const { save } = await setup();
+    await save({ 'src/c.ts': "import { old } from './base';\nold();\n" });
+    const gone = await save({ 'src/c.ts': null, 'src/base.ts': 'export class Base {}\n' });
+    expect(gone!.affected.filter((x) => x.callers > 0).map((x) => x.who!.map((w) => w.file))).toEqual([['src/a.ts']]);
+  });
+
+  it('does not count top-level code that dropped its call', async () => {
+    const { save } = await setup();
+    await save({ 'src/c.ts': "import { old } from './base';\nold();\n", 'src/d.ts': "import { old } from './base';\nold();\n" });
+    const gone = await save({ 'src/c.ts': 'export const c = 1;\n', 'src/base.ts': 'export class Base {}\n' });
+    const files = gone!.affected.flatMap((x) => (x.who ?? []).map((w) => w.file));
+    expect(files).toContain('src/d.ts');
+    expect(files).not.toContain('src/c.ts');
+  });
+
+  it('counts a caller only while its call stands after a signature change', async () => {
+    const use = "import { help } from './base';\nexport function use() {\n  return help();\n}\n";
+    const base = BASE['src/base.ts'].replace('function help()', 'function help(n: number)');
+    const a = await setup();
+    await a.save({ 'src/b.ts': use });
+    const dropped = await a.save({ 'src/base.ts': base, 'src/b.ts': 'export function use() {\n  return 1;\n}\n' });
+    expect(dropped!.affected).toEqual([]);
+    store?.dispose();
+    const b = await setup();
+    await b.save({ 'src/b.ts': use });
+    const kept = await b.save({ 'src/base.ts': base });
+    expect(kept!.affected.map((x) => x.callers)).toEqual([1]);
+  });
+
   it('holds a half-written file until it parses again', async () => {
     const { save } = await setup();
     const broken = await save({ 'src/base.ts': 'export class Base {\nexport function help( {\n' });

@@ -67,6 +67,17 @@ describe('recording', () => {
     expect(parsed).toEqual({ header: { pairsRecording: 1, startedAt: 5 }, scenes: [s], skipped: 1 });
   });
 
+  it('never writes a node\'s edit, so no source code reaches the file', () => {
+    const edit = { facts: ['It now returns early.'], code: [{ sign: '+' as const, text: 'if (secretToken) return;' }], effect: 'behaviour' as const };
+    const withEdit = scene([{ ...node('a', 'changed'), edit }]);
+    const line = sceneLine(withEdit);
+    expect(line).not.toContain('"edit"');
+    expect(line).not.toContain('secretToken');
+    expect(line).not.toContain('returns early');
+    const [back] = (parseRecording(`${headerLine(1)}${line}`) as { scenes: Scene[] }).scenes;
+    expect(back!.nodes[0]).not.toHaveProperty('edit');
+  });
+
   it('refuses other files and newer versions', () => {
     expect(parseRecording('hello')).toHaveProperty('error');
     expect(parseRecording('{"pairsRecording":2}')).toHaveProperty('error');
