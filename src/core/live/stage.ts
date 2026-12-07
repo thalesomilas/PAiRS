@@ -5,8 +5,8 @@
  */
 
 import type { Scene } from './capture';
-import { narrate, headline, displayName, relationLabel, type Beat } from './narrate';
-import { itemScene, type Item } from './rank';
+import { narrate, headline, displayName, itemSentence, relationLabel, type Beat } from './narrate';
+import { itemScene, patternPhrase, type Item } from './rank';
 
 export const MAX_BOXES = 12;
 export const BOX = { w: 240, h: 82, gapX: 130, gapY: 50 };
@@ -89,10 +89,12 @@ const LEVEL_TITLE = { attention: 'Needs attention', structure: 'Worth knowing', 
 export function playItem(net: Scene, item: Item): PlayScene {
   const { scene, hidden } = itemScene(net, item);
   const play = playScene(scene);
-  const left = hidden ? ` ${hidden} more neighbours are not drawn.` : '';
+  const left = hidden ? ` ${hidden} more neighbour${hidden === 1 ? ' is' : 's are'} not drawn.` : '';
   play.headline = `${item.title}: ${item.reason}`;
-  // The first sentence is about the item itself: say what it is for right there.
-  const doc = scene.nodes.find((n) => n.key === item.focus)?.doc;
-  play.beats[0] = { ...play.beats[0]!, tone: item.level === 'attention' ? 'warn' : 'info', title: LEVEL_TITLE[item.level], text: `${play.headline}.${left}`, ...(doc ? { quote: doc } : {}) };
+  // The first sentence says in plain words what happened to the item itself, and what it is for.
+  const focus = scene.nodes.find((n) => n.key === item.focus);
+  const hint = focus && patternPhrase(focus);
+  const text = `${itemSentence(scene, net, item)}${hint ? ` Design hint: ${hint}.` : ''}${left}`;
+  play.beats[0] = { ...play.beats[0]!, tone: item.level === 'attention' ? 'warn' : 'info', title: LEVEL_TITLE[item.level], text, ...(focus?.doc ? { quote: focus.doc } : {}) };
   return play;
 }

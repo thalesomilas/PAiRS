@@ -4,7 +4,9 @@
  * play by themselves.
  */
 
+import { moduleKeyOf } from '../analyze/moduleMap';
 import type { Scene, SceneLink, SceneNode, Since } from './capture';
+import { wholeSentence } from './narrate';
 import { digest, patternPhrase, type Item, type Level } from './rank';
 import { layout, MAX_BOXES, playItem, playScene, type PlayScene } from './stage';
 
@@ -100,7 +102,7 @@ function overviewOf(items: readonly Item[], scope: string): ModuleRow[] {
 }
 
 const OVERALL = 'overall';
-/** The changes the whole picture names. */
+/** The further changes the whole picture names. */
 const MAX_POINTS = 4;
 /** Changes from this many items on get a whole-session picture. */
 export const OVERALL_FROM = 2;
@@ -133,22 +135,19 @@ export function overallScene(net: Scene, items: readonly Item[]): { scene: Scene
   };
 }
 
-function overallPlay(id: string, net: Scene, items: readonly Item[], since: Since): PlayScene {
+function overallPlay(id: string, net: Scene, items: readonly Item[], since: Since, scope: string): PlayScene {
   const { scene, total } = overallScene(net, items);
   const play = playScene(scene);
   const keys = scene.nodes.map((n) => n.key);
-  const count = (s: string): number => scene.nodes.filter((n) => n.state === s).length;
-  const parts = [['added', count('added')], ['changed', count('changed') + count('renamed')], ['removed', count('removed')]]
-    .filter(([, n]) => n)
-    .map(([w, n]) => `${n} ${w}`);
   const attention = items.filter((i) => i.level === 'attention').length;
   const more = total > keys.length ? ` The ${keys.length} most important of ${total} are drawn.` : '';
   const shifted = scene.nodes.filter((n) => n.patterns);
   const patterns = shifted.length ? ` Design patterns likely shifted: ${shifted.slice(0, 3).map((n) => `${n.name} (${patternPhrase(n)})`).join('; ')}.` : '';
-  const text = `${total} changed symbol${total === 1 ? '' : 's'} in ${net.files.length} file${net.files.length === 1 ? '' : 's'} ${since === 'session' ? 'this session' : 'since you last looked'}${parts.length ? ` (${parts.join(', ')})` : ''}${attention ? `, ${attention} needing attention` : ''}.${more}${patterns}`;
+  const text = `${wholeSentence(net, items, since, attention, (file) => inScope(moduleKeyOf(file), scope))}${more}${patterns}`;
   play.id = id;
   play.headline = 'Whole picture';
-  const points = items.slice(0, MAX_POINTS).map((i) => `${i.title}: ${i.reason}`);
+  // The sentence tells the first one already.
+  const points = items.slice(1, MAX_POINTS + 1).map((i) => `${i.title}: ${i.reason}`);
   play.beats = [{ tone: attention ? 'warn' : 'info', title: 'Whole picture', text, points, focus: keys, links: scene.links.map((_, i) => i), stage: layout(scene, keys) }];
   return play;
 }
@@ -175,7 +174,7 @@ export function buildReview(sources: readonly ReviewSource[], since: Since, scop
   const perSource = sources.map((s, index) => ({ s, items: all.filter((e) => e.index === index).map((e) => e.item) }));
   const main = perSource.sort((a, b) => b.items.length - a.items.length)[0];
   const overallId = main && main.s.net && main.items.length >= OVERALL_FROM ? `${main.s.id}\n${OVERALL}` : undefined;
-  const overall = overallId ? overallPlay(overallId, main!.s.net!, main!.items, since) : undefined;
+  const overall = overallId ? overallPlay(overallId, main!.s.net!, main!.items, since, scope) : undefined;
   if (overall && sources.length > 1) overall.headline = `${main!.s.label} · ${overall.headline}`;
   const play = (id: string): PlayScene | undefined => {
     if (overall && id === overallId) return overall;

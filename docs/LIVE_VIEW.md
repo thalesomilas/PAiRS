@@ -102,7 +102,8 @@ them:
 3. How it connects: inherits, contains, calls.
 4. What changed in existing code.
 5. What went away.
-6. Who may be affected: "3 places call `login`; check them."
+6. Who may be affected: "3 places that this edit did not change still call `login`,
+   which was removed." The wording says whether it was removed, renamed or re-signed.
 
 ### Making it readable
 
@@ -119,8 +120,9 @@ Rules:
 
 - Captions come from fixed templates, filled with names. No model involved.
 - For an edit inside a body, `edits.ts` compares the old and new lines of that
-  symbol and says what differs ("It now stops early when “!a”."), with up to
-  8 of the changed lines below. If it cannot tell, it says less.
+  symbol and says what differs ("It now stops early when “a” is missing."), with
+  up to 8 of the changed lines below. Simple conditions are put in words, others
+  are quoted. If it cannot tell, it says less.
 - Old source is kept in memory only. Recordings hold no source code.
 - If a symbol has a doc comment, quote its first sentence and label it as the
   author's comment. Never invent a purpose.
@@ -129,6 +131,8 @@ Rules:
   and shown only to give context.
 - Every colour has a second cue (label or line style).
 - Every box is clickable: open the code at that symbol.
+- The text below the diagram can be resized (drag the bar above it, double-click to
+  reset) and minimized to one line (▾). The sizes are remembered.
 
 ### Motion and pacing
 

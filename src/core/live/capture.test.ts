@@ -18,8 +18,8 @@ const BASE = {
 let store: SqliteCodeStore | undefined;
 afterEach(() => store?.dispose());
 
-async function setup() {
-  const p = await indexProject(BASE);
+async function setup(extra: Record<string, string> = {}) {
+  const p = await indexProject({ ...BASE, ...extra });
   store = p.store;
   const indexer = new IndexerImpl({
     store: p.store,
@@ -80,7 +80,7 @@ describe('change capture', () => {
     const scene = await save({ 'src/base.ts': BASE['src/base.ts'].replace('function old()', 'function fresh()') });
     const text = sentences(scene).join('\n');
     expect(text).toContain('old is now called fresh.');
-    expect(text).toContain('1 place called old before this change.');
+    expect(text).toContain('1 place that this edit did not change still uses the old name old, but it is now called fresh.');
   });
 
   it('does not count a caller whose call went away with it', async () => {
@@ -111,6 +111,33 @@ describe('change capture', () => {
     await b.save({ 'src/b.ts': use });
     const kept = await b.save({ 'src/base.ts': base });
     expect(kept!.affected.map((x) => x.callers)).toEqual([1]);
+  });
+
+  it('tells a one-line type once, not once per member', async () => {
+    const one = 'export interface Conn { peerId: string; name: string; key: string }\n';
+    const { save } = await setup({ 'src/conn.ts': one });
+    const scene = await save({ 'src/conn.ts': one.replace('key: string }', 'key: string; addr: string }') });
+    const shown = scene!.nodes.filter((n) => n.state !== 'context').map((n) => `${n.state} ${n.qualified}`).sort();
+    expect(shown).toEqual(['added Conn.addr', 'changed Conn']);
+    // A member's own signature still counts.
+    const retyped = await save({ 'src/conn.ts': one.replace('name: string', 'name: number') });
+    expect(retyped!.nodes.filter((n) => n.state !== 'context').map((n) => `${n.state} ${n.qualified}`)).toContain('changed Conn.name');
+  });
+
+  it('does not report the methods of a one-line object literal one by one', async () => {
+    const lit = 'export function make() {\n  const a = 1;\n  return { apply() {}, dispose() {} };\n}\n';
+    const { save } = await setup({ 'src/make.ts': lit });
+    const scene = await save({ 'src/make.ts': lit.replace('dispose() {}', 'dispose() { a; }') });
+    expect(scene!.nodes.filter((n) => n.state !== 'context').map((n) => `${n.state} ${n.qualified}`)).toEqual(['changed make']);
+  });
+
+  it('says in plain words what is wrong with the callers of a removed, renamed or re-signed symbol', async () => {
+    const { save } = await setup();
+    const gone = await save({ 'src/base.ts': 'export class Base {}\nexport function help() {\n  return 1;\n}\n' });
+    expect(sentences(gone).join('\n')).toContain('1 place that this edit did not change still calls old, which was removed.');
+    const { save: again } = await setup();
+    const resigned = await again({ 'src/base.ts': BASE['src/base.ts'].replace('function old()', 'function old(n: number)') });
+    expect(sentences(resigned).join('\n')).toContain('still calls old the old way. It may not pass what it now needs.');
   });
 
   it('holds a half-written file until it parses again', async () => {

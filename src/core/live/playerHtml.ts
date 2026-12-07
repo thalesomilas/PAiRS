@@ -45,18 +45,29 @@ select { font: inherit; color: var(--fg); background: var(--vscode-dropdown-back
 #summary .mod em { color: #b45309; font-style: normal; font-weight: 700; }
 #scope { max-width: 220px; }
 #summary .note { color: var(--muted); font-style: italic; padding-top: 3px; }
-#split { flex: none; height: 5px; margin: -3px 0 -2px; position: relative; z-index: 2; cursor: row-resize; touch-action: none; background: transparent; }
-#split:hover, #split.drag, #split:focus-visible { background: var(--vscode-sash-hoverBorder, var(--brand)); }
-#split:focus-visible { outline: none; }
+.split { flex: none; height: 5px; margin: -3px 0 -2px; position: relative; z-index: 2; cursor: row-resize; touch-action: none; background: transparent; }
+.split:hover, .split.drag, .split:focus-visible { background: var(--vscode-sash-hoverBorder, var(--brand)); }
+.split:focus-visible { outline: none; }
 #summary[hidden] + #split { display: none; }
 main { flex: 1; position: relative; min-height: 60px; }
 svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 svg.panning, svg.panning .box { cursor: grabbing; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
 #caption { flex: none; max-height: min(40vh, 300px); overflow-y: auto; box-sizing: border-box; padding: 10px 14px 12px; min-height: 90px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--c) 7%, var(--bg)); }
+#caption[data-sized] { max-height: none; min-height: 0; }
+#caption[data-sized] #code { max-height: none; }
+#caption[data-min] { display: flex; align-items: center; gap: 8px; height: auto !important; min-height: 0; padding: 4px 14px; overflow: hidden; }
+#caption[data-min] #title { flex: none; }
+#caption[data-min] #text { flex: 1; min-width: 0; margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#caption[data-min] #min { order: 1; }
+#caption[data-min] #quote, #caption[data-min] #points, #caption[data-min] #code { display: none; }
+#min { float: right; flex: none; width: 24px; height: 20px; padding: 0; font: inherit; line-height: 1; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; }
+#min:hover { color: var(--fg); border-color: var(--line); }
+#min:focus-visible { outline: 2px solid var(--vscode-focusBorder, #4fc1ff); }
 #title { display: inline-block; padding: 1px 10px; border-radius: 11px; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px;
   color: #fff; background: var(--c); box-shadow: 0 1px 6px color-mix(in srgb, var(--c) 40%, transparent); }
 #title:empty { display: none; }
+#text, #quote, #points { overflow-wrap: anywhere; }
 #text { font-size: 16px; line-height: 1.4; margin-top: 6px; animation: rise .35s ease-out; }
 #quote { margin-top: 6px; color: var(--muted); }
 #quote:empty { display: none; }
@@ -171,10 +182,13 @@ const SCRIPT = `
     node.style.setProperty('--k', k[1]);
     div('kc', k[0], node);
     var txt = div('txt', '', node);
-    // A long qualified name would be cut off before the part that tells it apart.
+    // The member's own name stands in full; its owner goes on the small line, where a long name cannot cut it off.
     var dot = n.kind === 'module' ? -1 : n.name.lastIndexOf('.');
-    div('nm', dot > 0 && n.name.length > 20 ? n.name.slice(dot) : n.name, txt);
-    div('loc', n.kind + ' · ' + n.file.slice(n.file.lastIndexOf('/') + 1), txt);
+    var own = dot > 0 && dot < n.name.length - 1 ? n.name.slice(dot + 1) : n.name;
+    var owner = own === n.name ? '' : n.name.slice(0, dot);
+    var tie = /^(method|field|property|getter|setter|constructor)$/.test(n.kind) ? ' of ' : ' in ';
+    div('nm', own, txt);
+    div('loc', n.kind + (owner ? tie + owner : '') + ' · ' + n.file.slice(n.file.lastIndexOf('/') + 1), txt);
     if (n.purpose) div('why', n.purpose, txt);
     div('badge', BADGE[n.state], node);
     el('title', {}, g).textContent = n.name + ' — ' + n.file + ' (click to open)' + (n.purpose ? '\\n' + n.purpose : '');
@@ -359,7 +373,7 @@ const SCRIPT = `
     $('more').hidden = !beat.stage.hidden;
     $('more').textContent = '+' + beat.stage.hidden + ' more';
     $('more').title = beat.stage.hidden + ' more nodes are not drawn; the stage holds ${MAX_BOXES}. Pick one of the items above to see its neighbours.';
-    $('caption').className = beat.tone;
+    $('caption').className = beat.tone; $('caption').scrollTop = 0;
     var text = $('text');
     text.textContent = beat.text + (beat.stage.hidden ? ' (' + beat.stage.hidden + ' more not drawn; the stage holds ${MAX_BOXES}.)' : '');
     text.style.animation = 'none'; void text.offsetWidth; text.style.animation = '';
@@ -644,25 +658,38 @@ const SCRIPT = `
       $('waiting').textContent = m.waiting ? m.waiting + ' new live changes waiting' : '';
     }
   });
-  (function () {
-    var split = $('split'), sum = $('summary'), MIN = 60, STEP = 20, saved = vscode.getState() || {};
-    function room() { return sum.getBoundingClientRect().height + $('stage').parentNode.getBoundingClientRect().height - MIN; }
+  // The host remembers the layout for the next time the panel opens.
+  var layout = vscode.getState() || LAYOUT, layoutTimer = null;
+  function keepLayout() {
+    vscode.setState(layout);
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(function () { vscode.postMessage({ type: 'layout', layout: layout }); }, 200);
+  }
+  // A bar that shares the height between the diagram and the pane above (dir 1) or below (dir -1) it.
+  // Where onSmall is given, dragging the pane to almost nothing calls it with true.
+  function splitter(split, pane, key, dir, onSmall) {
+    var MIN = 60, STEP = 20;
+    function room() { return pane.getBoundingClientRect().height + $('stage').parentNode.getBoundingClientRect().height - MIN - Math.max(0, document.body.scrollHeight - document.body.clientHeight); }
     function set(h, keep) {
-      if (h == null) { sum.style.height = ''; sum.style.maxHeight = ''; } else {
+      if (onSmall && !keep) onSmall(h != null && h < MIN - 15);
+      if (h == null) { pane.style.height = ''; pane.style.maxHeight = ''; pane.removeAttribute('data-sized'); }
+      else if (!pane.hasAttribute('data-min')) {
         h = Math.round(Math.max(MIN, Math.min(h, room())));
-        sum.style.height = h + 'px'; sum.style.maxHeight = 'none';
+        pane.style.height = h + 'px'; pane.style.maxHeight = 'none'; pane.setAttribute('data-sized', '');
         split.setAttribute('aria-valuenow', String(h));
-      }
-      if (!keep) { saved.summaryH = h; vscode.setState(saved); }
+      } else h = layout[key];
+      if (!keep) { layout[key] = h; keepLayout(); }
     }
-    if (typeof saved.summaryH === 'number') set(saved.summaryH, true);
+    if (typeof layout[key] === 'number') set(layout[key], true);
     split.addEventListener('pointerdown', function (e) {
       if (e.button !== 0) return;
-      var y0 = e.clientY, h0 = sum.getBoundingClientRect().height;
+      var y0 = e.clientY, h0 = pane.getBoundingClientRect().height, old = layout[key];
       split.setPointerCapture(e.pointerId); split.classList.add('drag'); e.preventDefault();
-      function move(ev) { set(h0 + ev.clientY - y0); }
+      function move(ev) { if (ev.clientY !== y0) set(h0 + dir * (ev.clientY - y0)); }
       function up(ev) {
         split.classList.remove('drag');
+        // Dragged shut: it opens again at the size it had.
+        if (pane.hasAttribute('data-min')) { layout[key] = old; keepLayout(); }
         split.removeEventListener('pointermove', move); split.removeEventListener('pointerup', up); split.removeEventListener('pointercancel', up);
         if (split.hasPointerCapture(ev.pointerId)) split.releasePointerCapture(ev.pointerId);
       }
@@ -672,16 +699,46 @@ const SCRIPT = `
     split.addEventListener('keydown', function (e) {
       var d = e.key === 'ArrowUp' ? -STEP : e.key === 'ArrowDown' ? STEP : 0;
       if (!d) return;
-      e.preventDefault(); set(sum.getBoundingClientRect().height + d);
+      e.preventDefault(); set(pane.getBoundingClientRect().height + dir * d);
     });
-    window.addEventListener('resize', function () { if (sum.style.height) set(parseFloat(sum.style.height), true); });
-  })();
+    function refit() { if (typeof layout[key] === 'number') set(layout[key], true); }
+    window.addEventListener('resize', refit);
+    return refit;
+  }
+  function minimize(on) {
+    var pane = $('caption'), b = $('min');
+    if (on) pane.setAttribute('data-min', ''); else pane.removeAttribute('data-min');
+    b.textContent = on ? '▴' : '▾'; b.title = on ? 'Show the explanation' : 'Minimize the explanation';
+    b.setAttribute('aria-label', b.title); b.setAttribute('aria-expanded', String(!on));
+    layout.captionMin = on;
+  }
+  minimize(!!layout.captionMin);
+  splitter($('split'), $('summary'), 'summaryH', 1);
+  var refitCaption = splitter($('split2'), $('caption'), 'captionH', -1, minimize);
+  $('min').onclick = function () { minimize(!layout.captionMin); refitCaption(); keepLayout(); };
   show();
   vscode.postMessage({ type: 'ready' });
 })();
 `;
 
-export function playerHtml(nonce: string, cspSource: string): string {
+/** Sizes the user gave the panes. */
+export interface Layout {
+  summaryH?: number;
+  captionH?: number;
+  captionMin?: boolean;
+}
+
+/** The known fields of a layout that came from the page. */
+export function readLayout(value: unknown): Layout {
+  const { summaryH, captionH, captionMin } = (value ?? {}) as Record<string, unknown>;
+  return {
+    ...(Number.isFinite(summaryH) ? { summaryH: summaryH as number } : {}),
+    ...(Number.isFinite(captionH) ? { captionH: captionH as number } : {}),
+    ...(captionMin === true ? { captionMin } : {}),
+  };
+}
+
+export function playerHtml(nonce: string, cspSource: string, layout: Layout = {}): string {
   const csp = `default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -695,13 +752,14 @@ export function playerHtml(nonce: string, cspSource: string): string {
 <body>
 <header class="bar"><span class="brand">✦ PAiRS</span><span id="mode">● Live</span><span id="session" hidden></span><span id="files"></span><span id="waiting"></span><span class="grp"><select id="source" aria-label="Source" hidden></select><select id="scope" aria-label="Folder or module" hidden></select><select id="since" aria-label="Compare with"><option value="reviewed">since I last looked</option><option value="session">since the session started</option><option value="saves">every save</option></select><button class="tb" id="reviewed" title="Start again from here">✓ Mark reviewed</button><button class="tb" id="load">Replay recording…</button><button class="tb" id="rec">● Record</button></span><span class="legend" id="legend"></span></header>
 <section id="summary" aria-label="Changes by importance" hidden></section>
-<div id="split" role="separator" aria-orientation="horizontal" aria-label="Resize the change list and the diagram" aria-valuemin="60" tabindex="0" title="Drag to resize, double-click to reset"></div>
+<div id="split" role="separator" aria-orientation="horizontal" aria-label="Resize the change list and the diagram" aria-valuemin="60" tabindex="0" title="Drag to resize, double-click to reset" class="split"></div>
 <main>
   <svg id="stage" viewBox="0 0 700 360" aria-label="Diagram of the change"><g id="edges"></g><g id="boxes"></g></svg>
   <div id="more" hidden></div>
   <div id="empty"><div class="card"><div class="spark">✦</div><h2 id="emptyTitle">Waiting for changes</h2><div id="emptyText">Edit and save a source file, and what changed in the structure of the code plays here.</div><div class="tips">Click a box to open it · <kbd>Space</kbd> pauses · <kbd>←</kbd> <kbd>→</kbd> step</div></div></div>
 </main>
-<div id="caption" class="info" aria-live="polite"><div id="title"></div><div id="text"></div><div id="quote"></div><ul id="points" hidden></ul><div id="code" hidden></div></div>
+<div id="split2" role="separator" aria-orientation="horizontal" aria-label="Resize the diagram and the explanation" aria-valuemin="60" tabindex="0" title="Drag to resize, double-click to reset" class="split"></div>
+<div id="caption" class="info" aria-live="polite"><button id="min" aria-controls="caption"></button><div id="title"></div><div id="text"></div><div id="quote"></div><ul id="points" hidden></ul><div id="code" hidden></div></div>
 <footer class="bar">
   <button class="tb" id="prev" title="Previous (left arrow)">⏮</button><button class="tb on" id="play" title="Play or pause (space)">❚❚ Pause</button><button class="tb" id="next" title="Next (right arrow)">⏭</button>
   <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Choose a change">
@@ -709,7 +767,7 @@ export function playerHtml(nonce: string, cspSource: string): string {
   <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
   <button class="tb" id="catch" title="Jump to the newest change">Catch up ⏩</button>
 </footer>
-<script nonce="${nonce}">${SCRIPT}</script>
+<script nonce="${nonce}">var LAYOUT = ${JSON.stringify(readLayout(layout))};${SCRIPT}</script>
 </body>
 </html>`;
 }

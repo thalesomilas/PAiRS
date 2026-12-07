@@ -181,9 +181,35 @@ export function firstSentence(doc: string | null): string | undefined {
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;
 }
 
+const isUnder = (q: string, owner: string): boolean => q.startsWith(`${owner}.`) || q.startsWith(`${owner}::`);
+
+/**
+ * One-line symbols that stand on a line with others and have no lines of their
+ * own: members of a type written on one line, or `{ a() {}, b() {} }`. Only
+ * their signature can tell whether they changed; the owner (or enclosing
+ * symbol) keeps the line, and with it the account of the edit. Without anyone
+ * to take the line they stay as they were.
+ */
+function sharedLines(spans: readonly Sym[]): Set<Sym> {
+  const groups = new Map<string, Sym[]>();
+  for (const s of spans) if (s.line === s.endLine) groups.set(`${s.line}`, [...(groups.get(`${s.line}`) ?? []), s]);
+  const out = new Set<Sym>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const s of group) {
+      const owned = group.some((o) => o !== s && isUnder(s.qualified, o.qualified));
+      const everyone = group.every((o) => o === s || isUnder(o.qualified, s.qualified));
+      const enclosed = spans.some((o) => o.line <= s.line && o.endLine >= s.endLine && o.endLine > o.line);
+      if (!everyone && (owned || enclosed)) out.add(s);
+    }
+  }
+  return out;
+}
+
 /** A symbol's lines without those of its children: a changed method is not also a changed class. */
-function ownLines(lines: readonly string[], sym: Sym, spans: readonly Sym[]): string[] {
-  const children = spans.filter((c) => c !== sym && c.line >= sym.line && c.endLine <= sym.endLine && c.endLine - c.line < sym.endLine - sym.line);
+function ownLines(lines: readonly string[], sym: Sym, spans: readonly Sym[], shared: ReadonlySet<Sym>): string[] {
+  if (shared.has(sym)) return [];
+  const children = spans.filter((c) => c !== sym && !shared.has(c) && c.line >= sym.line && c.endLine <= sym.endLine && c.endLine - c.line < sym.endLine - sym.line);
   const own: string[] = [];
   for (let n = sym.line; n <= sym.endLine && n <= lines.length; n++) {
     if (!children.some((c) => n >= c.line && n <= c.endLine)) own.push(lines[n - 1]!);
@@ -202,13 +228,18 @@ function bodyHash(lines: readonly string[], name: string): string {
 
 /** Looks up own lines in kept sources. Lines that do not match the symbol's hash belong to another version and are refused. */
 function linesFrom(files: ReadonlyMap<string, FileSnapshot>): OwnLines {
-  const split = new Map<string, { lines: string[]; spans: Sym[] }>();
+  const split = new Map<string, { lines: string[]; spans: Sym[]; shared: Set<Sym> }>();
   return (s) => {
     const snap = files.get(s.file);
     if (!snap?.text || !s.hash) return undefined;
     let f = split.get(s.file);
-    if (!f) split.set(s.file, (f = { lines: zlib.inflateRawSync(snap.text).toString('utf8').split('\n'), spans: [...snap.symbols.values()] }));
-    const own = ownLines(f.lines, snap.symbols.get(s.key)!, f.spans);
+    if (!f) {
+      const spans = [...snap.symbols.values()];
+      split.set(s.file, (f = { lines: zlib.inflateRawSync(snap.text).toString('utf8').split('\n'), spans, shared: sharedLines(spans) }));
+    }
+    const sym = snap.symbols.get(s.key)!;
+    if (f.shared.has(sym)) return undefined;
+    const own = ownLines(f.lines, sym, f.spans, f.shared);
     return bodyHash(own, s.name) === s.hash ? own : undefined;
   };
 }
@@ -548,7 +579,8 @@ export class ChangeTracker {
     if (source === null) return out;
     const lines = source.split('\n');
     const spans = [...snap.symbols.values()];
-    for (const sym of spans) out.set(sym.key, bodyHash(ownLines(lines, sym, spans), sym.name));
+    const shared = sharedLines(spans);
+    for (const sym of spans) out.set(sym.key, shared.has(sym) ? bodyHash([sym.signature || sym.kind], sym.name) : bodyHash(ownLines(lines, sym, spans, shared), sym.name));
     return out;
   }
 

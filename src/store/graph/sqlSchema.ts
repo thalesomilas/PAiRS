@@ -41,7 +41,12 @@
  * v15: PendingRef.retired — a full index flags (not deletes) refs nothing
  * resolved, so a later incremental index declaring the name can re-link them.
  */
-export const SCHEMA_VERSION = 16;
+/**
+ * v17: Symbol.doc also holds the comment above `export`/`const`/`template`
+ * declarations, interface members and Rust functions, whole runs of line
+ * comments, and Python docstrings. Existing indexes lack them and are rebuilt.
+ */
+export const SCHEMA_VERSION = 17;
 
 export const SCHEMA_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS File(

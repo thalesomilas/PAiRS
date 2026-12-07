@@ -13,7 +13,7 @@ import * as vscode from 'vscode';
 import { AgentDetector, DEFAULT_IDLE_MS, sessionLabel, type Activity } from '../../core/live/agentActivity';
 import { ChangeTracker, type Scene, type Since } from '../../core/live/capture';
 import { liveChannel, type LiveChannel } from '../../core/live/channel';
-import { playerHtml } from '../../core/live/playerHtml';
+import { playerHtml, readLayout } from '../../core/live/playerHtml';
 import { RECORDING_EXT, headerLine, parseRecording, planRetention, recordingName, sceneLine } from '../../core/live/recording';
 import { buildReview, type Review } from '../../core/live/review';
 import { itemScene } from '../../core/live/rank';
@@ -61,6 +61,7 @@ interface Source {
 
 type Mode = Since | 'saves';
 const ALL = 'all';
+const LAYOUT_KEY = 'pairs.liveView.layout';
 
 export function registerLiveView(
   context: vscode.ExtensionContext,
@@ -349,8 +350,9 @@ export function registerLiveView(
       replay = undefined;
       waiting = 0;
     });
-    panel.webview.onDidReceiveMessage((m: { type?: string; scene?: string; key?: string; id?: string; value?: string }) => {
+    panel.webview.onDidReceiveMessage((m: { type?: string; scene?: string; key?: string; id?: string; value?: string; layout?: unknown }) => {
       if (m.type === 'ready') reset();
+      else if (m.type === 'layout') void context.globalState.update(LAYOUT_KEY, readLayout(m.layout));
       else if (m.type === 'scope' && typeof m.value === 'string') {
         scope = m.value;
         void refresh();
@@ -387,7 +389,7 @@ export function registerLiveView(
         }
       }
     });
-    panel.webview.html = playerHtml(crypto.randomBytes(16).toString('base64'), panel.webview.cspSource);
+    panel.webview.html = playerHtml(crypto.randomBytes(16).toString('base64'), panel.webview.cspSource, readLayout(context.globalState.get(LAYOUT_KEY)));
   }
 
   const activity = registerActivityView(context, (root, scene, key) => {

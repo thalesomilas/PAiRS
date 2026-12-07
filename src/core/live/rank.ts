@@ -9,7 +9,7 @@
 import { moduleKeyOf } from '../analyze/moduleMap';
 import { isTestPath } from '../indexer/types';
 import type { Scene, SceneLink, SceneNode } from './capture';
-import { displayName, list, relationLabel } from './narrate';
+import { displayName, list, previousDisplay, relationLabel } from './narrate';
 
 export type Level = 'attention' | 'structure' | 'detail';
 
@@ -95,7 +95,7 @@ export function digest(scene: Scene): Item[] {
     const calledAcross = links.filter((l) => l.kind === 'CALLS' && l.state === 'added' && byKey.get(l.to)!.file !== n.file);
     const targets = (ls: SceneLink[]): string => list(ls.map((l) => displayName(byKey.get(l.to)!)), 3);
     if (n.state === 'context' && !reshaped) continue;
-    const what = n.state === 'removed' ? 'removed' : n.state === 'renamed' ? `renamed from ${n.previousName}` : n.signature ? 'signature changed' : '';
+    const what = n.state === 'removed' ? 'removed' : n.state === 'renamed' ? `renamed from ${previousDisplay(n)}` : n.signature ? 'signature changed' : '';
     const fact = n.edit?.facts[0] ? briefly(n.edit.facts[0]) : '';
     if (hit) {
       propose('attention', n, `${n.signature && fact ? fact : what}, ${callersPhrase(hit.callers)}`, 500 + hit.callers, (hit.who ?? []).map((w) => w.key));

@@ -19,6 +19,7 @@
 import * as crypto from 'node:crypto';
 import type { Node, QueryCapture, QueryMatch } from 'web-tree-sitter';
 import type { LoadedLanguage } from './parserRegistry';
+import { docOf, isTrailing } from './docComment';
 import type { Extractor } from './extractors';
 import type { CodeLang, FileExtraction, NewSymbol, ReferenceEdgeKind, SymbolKind } from './types';
 
@@ -82,7 +83,8 @@ interface PendingDef {
   kind: SymbolKind;
   paramsText: string | null;
   retText: string | null;
-  docText: string | null;
+  /** The comment a query captured next to the declaration; {@link docOf} is asked first. */
+  docNode: Node | null;
   exported: boolean;
   /**
    * Qualifier-only entry (`@scope.<name>` capture): contributes a segment to
@@ -97,15 +99,18 @@ interface PendingDef {
 }
 
 function stripCommentMarkers(text: string): string {
-  return text
-    .replace(/^\/\*\*?|\*\/$/g, '')
-    .replace(/^\/\/+/, '')
-    .replace(/^#+/, '')
-    .replace(/^["']{3}|["']{3}$/g, '')
+  const docstring = /^[rRbBuU]*(["']{3}|["'])/.exec(text);
+  return (docstring ? text.slice(docstring[0].length, -docstring[1]!.length) : text)
+    .replace(/^\/\*[*!]?|\*\/$/g, '')
     .split('\n')
-    .map((l) => l.replace(/^\s*\*\s?/, '').trim())
+    .map((l) => l.trim().replace(/^(\/\/+|#+|\*(?!\*))\s?/, '').trim())
     .join('\n')
     .trim();
+}
+
+function docText(def: PendingDef, lang: CodeLang): string | null {
+  const text = docOf(def.node, lang) ?? (def.docNode && !isTrailing(def.docNode) ? def.docNode.text : null);
+  return text ? stripCommentMarkers(text) || null : null;
 }
 
 /**
@@ -543,7 +548,7 @@ export class ExtractorImpl implements Extractor {
           startLine: def.node.startPosition.row + 1,
           endLine: def.node.endPosition.row + 1,
           signature: buildSignature(def.paramsText, def.retText, def.kind !== 'field'),
-          doc: def.docText ? stripCommentMarkers(def.docText) : null,
+          doc: docText(def, loaded.lang),
           exported: def.exported || standaloneExportedNames.has(def.name),
           parentIndex,
         };
@@ -799,7 +804,7 @@ export class ExtractorImpl implements Extractor {
         kind: 'module', // unused: scope entries never become symbols
         paramsText: null,
         retText: null,
-        docText: null,
+        docNode: null,
         exported: false,
         scope: true,
       });
@@ -817,7 +822,7 @@ export class ExtractorImpl implements Extractor {
           kind,
           paramsText: byName.get('params')?.[0]?.node.text ?? null,
           retText: byName.get('ret')?.[0]?.node.text ?? null,
-          docText: byName.get('doc')?.[0]?.node.text ?? null,
+          docNode: byName.get('doc')?.[0]?.node ?? null,
           exported: byName.has('exported'),
           scope: false,
         });

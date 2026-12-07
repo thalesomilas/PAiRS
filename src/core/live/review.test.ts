@@ -180,7 +180,9 @@ describe('scope', () => {
     expect(whole.id).toBe(v.overall);
     expect(whole.beats).toHaveLength(1);
     expect(whole.beats[0]!.stage.boxes.length).toBe(MAX_BOXES);
-    expect(whole.beats[0]!.text).toMatch(/^21 changed symbols in 21 files this session \(12 added\)\. The 12 most important of 21 are drawn\.$/);
+    expect(whole.beats[0]!.text).toMatch(/^21 files changed during this session, across 2 folders: \d+ new symbols\. Most important: New .*\. The 12 most important of 21 are drawn\.$/);
+    const db = buildReview([{ id: 'a', label: 'a', net: await tracker.net('session') }], 'session', 'src/db').view;
+    expect(db.plays.every((p) => p.headline !== 'Whole picture')).toBe(true);
     expect(review.play(v.overall!)).toBe(whole);
     expect(review.find(v.overall!)!.scene!.nodes.length).toBe(MAX_BOXES);
   });
