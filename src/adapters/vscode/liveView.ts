@@ -35,6 +35,8 @@ export type { LiveChannel };
 
 export const LIVE_COMMANDS = [
   'pairs.openLiveView',
+  'pairs.enableLiveView',
+  'pairs.disableLiveView',
   'pairs.startRecording',
   'pairs.stopRecording',
   'pairs.replayRecording',
@@ -66,8 +68,9 @@ export function registerLiveView(
   warn: (m: string) => void
 ): (ws: LiveWorkspace) => LiveChannel {
   const cfg = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration('pairs.liveView');
-  const enabled = (): boolean => cfg().get<boolean>('enabled', true);
+  const enabled = (): boolean => cfg().get<boolean>('enabled', false);
   const recent: Entry[] = [];
+  const channels: LiveChannel[] = [];
   /** Open recording file per workspace root. */
   const sessions = new Map<string, string>();
   let recording = cfg().get<boolean>('record', false) === true;
@@ -316,7 +319,20 @@ export function registerLiveView(
   const tryOpen = (ws: LiveWorkspace, scene: Scene, key: string): void =>
     void open(ws, scene, key).catch((err: unknown) => warn(`open failed: ${(err as Error).message}`));
 
+  const setEnabled = (on: boolean): Thenable<void> => cfg().update('enabled', on, vscode.ConfigurationTarget.Global);
+
+  /** Turning the feature off drops what it holds: the panel, worktree watchers, the agent session and recent changes. */
+  function switchedOff(): void {
+    void stopWorktrees();
+    panel?.dispose();
+    session = undefined;
+    replay = undefined;
+    recent.length = 0;
+  }
+
   function openPanel(): void {
+    // Asking for the panel is asking for the feature: it was off by default, so turn it on.
+    if (!enabled()) void setEnabled(true);
     startWorktrees();
     if (panel) {
       panel.reveal(undefined, true);
@@ -467,6 +483,11 @@ export function registerLiveView(
     light,
     { dispose: () => panel?.dispose() },
     vscode.commands.registerCommand('pairs.openLiveView', openPanel),
+    vscode.commands.registerCommand('pairs.enableLiveView', async () => {
+      await setEnabled(true);
+      void vscode.window.showInformationMessage('PAiRS: Live Changes is on. It tracks what saved files change in the structure of the code.');
+    }),
+    vscode.commands.registerCommand('pairs.disableLiveView', () => setEnabled(false)),
     vscode.commands.registerCommand('pairs.startRecording', () => setRecording(true)),
     vscode.commands.registerCommand('pairs.stopRecording', () => setRecording(false)),
     vscode.commands.registerCommand('pairs.replayRecording', () => pickRecording()),
@@ -478,6 +499,12 @@ export function registerLiveView(
     }),
     { dispose: () => void stopWorktrees() },
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('pairs.liveView.enabled')) {
+        if (enabled()) {
+          for (const c of channels) c.seed();
+          if (panel) startWorktrees();
+        } else switchedOff();
+      }
       if (e.affectsConfiguration('pairs.liveView.worktrees')) {
         if (!cfg().get<boolean>('worktrees', true)) void stopWorktrees().then(reset);
         else if (panel) startWorktrees();
@@ -492,11 +519,13 @@ export function registerLiveView(
   return (ws) => {
     const tracker = new ChangeTracker(ws.store, sourceReader(ws.root));
     folders.push({ ws, tracker });
-    return liveChannel(tracker, {
+    const channel = liveChannel(tracker, {
       scene: (scene) => publish(ws, scene),
       settled: () => void refresh(),
       error: (err) => warn(`live view: ${(err as Error).message}`),
       enabled,
     });
+    channels.push(channel);
+    return channel;
   };
 }

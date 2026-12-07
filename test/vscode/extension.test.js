@@ -46,12 +46,13 @@ suite('PAiRS in VS Code', () => {
 
   test('registers the Live Changes, caller count and diagram commands', async () => {
     const commands = await vscode.commands.getCommands(true);
-    for (const id of ['openLiveView', 'startRecording', 'stopRecording', 'replayRecording', 'saveRecentChanges', 'deleteRecordings', 'exportDiagram', 'clearActivity', 'markReviewed']) {
+    for (const id of ['openLiveView', 'enableLiveView', 'disableLiveView', 'startRecording', 'stopRecording', 'replayRecording', 'saveRecentChanges', 'deleteRecordings', 'exportDiagram', 'clearActivity', 'markReviewed']) {
       assert.ok(commands.includes(`pairs.${id}`), `pairs.${id} is missing`);
     }
   });
 
-  test('has recording switched off by default', () => {
+  test('has Live Changes and recording switched off by default', () => {
+    assert.strictEqual(vscode.workspace.getConfiguration('pairs.liveView').inspect('enabled').defaultValue, false);
     assert.strictEqual(vscode.workspace.getConfiguration('pairs.liveView').get('record'), false);
   });
 

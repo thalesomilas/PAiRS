@@ -35,7 +35,7 @@ vi.mock('vscode', () => ({
     showInformationMessage: vi.fn(),
     showTextDocument: vi.fn(),
   },
-  workspace: { openTextDocument: vi.fn() },
+  workspace: { openTextDocument: vi.fn(), getConfiguration: () => ({ get: (_k: string, d: unknown) => d }) },
   commands: { executeCommand: vi.fn() },
 }));
 
@@ -170,6 +170,7 @@ describe('PAiRS: Show Menu', () => {
       'Test coverage report',
       'Show Relations window',
       'Open Live Changes',
+      'Enable Live Changes',
       'Export diagram',
       'Show log',
     ]);

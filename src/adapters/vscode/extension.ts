@@ -402,6 +402,9 @@ export async function showMenu(): Promise<void> {
     { label: '$(beaker) Test coverage report', description: 'Which functions tests reach (static estimate); copied for pasting into a chat', run: () => vscode.commands.executeCommand('pairs.coverageReport') },
     { label: '$(references) Show Relations window', description: 'Callers and callees of the symbol at the cursor', run: () => vscode.commands.executeCommand('pairs.showRelations') },
     { label: '$(pulse) Open Live Changes', description: 'Watch the structure of the code change as it is saved', run: () => vscode.commands.executeCommand('pairs.openLiveView') },
+    vscode.workspace.getConfiguration('pairs.liveView').get<boolean>('enabled', false)
+      ? { label: '$(circle-slash) Disable Live Changes', description: 'Stop tracking structure changes', run: () => vscode.commands.executeCommand('pairs.disableLiveView') }
+      : { label: '$(play) Enable Live Changes', description: 'Track what saved files change in the structure of the code (off by default)', run: () => vscode.commands.executeCommand('pairs.enableLiveView') },
     { label: '$(export) Export diagram', description: 'Class diagram, call graph or module map as Mermaid', run: () => vscode.commands.executeCommand('pairs.exportDiagram') },
     { label: '$(output) Show log', description: 'Open the PAiRS output channel', run: () => log?.show(true) },
   ];

@@ -226,13 +226,13 @@ watcher → WatchQueue ──► snapshot before ──► index ──► snaps
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `pairs.liveView.enabled` | `true` | collect scenes; the panel opens only on command |
+| `pairs.liveView.enabled` | **`false`** | collect scenes. Off until turned on with *Enable Live Changes* (or by opening the panel); takes effect at once |
 | `pairs.liveView.record` | **`false`** | write scenes to disk |
 | `pairs.liveView.bufferScenes` | `100` | scenes kept in memory for instant replay; `0` disables |
 | `pairs.liveView.maxRecordingMB` | `50` | total size; oldest sessions are deleted first |
 | `pairs.liveView.speed` | `1` | playback speed |
 
-Commands: *Open Live View*, *Start Recording*, *Stop Recording*, *Replay
+Commands: *Enable Live Changes*, *Disable Live Changes*, *Open Live View*, *Start Recording*, *Stop Recording*, *Replay
 Recording…*, *Save Recent Changes as Recording*, *Delete Recordings*.
 
 While recording, show a red indicator in the panel and the status bar.

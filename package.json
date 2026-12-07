@@ -1,7 +1,7 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
   "publisher": "ThalesoMilas",
   "license": "MIT",
@@ -100,6 +100,14 @@
         "icon": "$(play-circle)"
       },
       {
+        "command": "pairs.enableLiveView",
+        "title": "PAiRS: Enable Live Changes"
+      },
+      {
+        "command": "pairs.disableLiveView",
+        "title": "PAiRS: Disable Live Changes"
+      },
+      {
         "command": "pairs.startRecording",
         "title": "PAiRS: Start Recording Changes"
       },
@@ -167,6 +175,14 @@
           "when": "workspaceFolderCount > 0"
         },
         {
+          "command": "pairs.enableLiveView",
+          "when": "workspaceFolderCount > 0 && !config.pairs.liveView.enabled"
+        },
+        {
+          "command": "pairs.disableLiveView",
+          "when": "workspaceFolderCount > 0 && config.pairs.liveView.enabled"
+        },
+        {
           "command": "pairs.startRecording",
           "when": "workspaceFolderCount > 0"
         },
@@ -208,6 +224,13 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "pairs.activity",
+        "contents": "Live Changes is off. It tracks what saved files change in the structure of the code.\n[Enable Live Changes](command:pairs.enableLiveView)",
+        "when": "!config.pairs.liveView.enabled"
+      }
+    ],
     "viewsContainers": {
       "panel": [
         {
@@ -245,8 +268,8 @@
         },
         "pairs.liveView.enabled": {
           "type": "boolean",
-          "default": true,
-          "description": "Track what saved files change in the structure of the code, for the Live Changes list and panel. Reload the window after turning it on."
+          "default": false,
+          "description": "Track what saved files change in the structure of the code, for the Live Changes list and panel. Off by default; take effect at once. Also: \"PAiRS: Enable Live Changes\" / \"PAiRS: Disable Live Changes\"."
         },
         "pairs.liveView.record": {
           "type": "boolean",
