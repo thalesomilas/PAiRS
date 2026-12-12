@@ -191,7 +191,7 @@ export const codeToolSchemas = {
   },
 
   context_pack: {
-    agent: false,
+    agent: true,
     description:
       "One call bundling a symbol's or file's definition, callers, callees, type hierarchy and module deps. " +
       'Use instead of several separate calls.',

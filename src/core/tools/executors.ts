@@ -65,9 +65,9 @@ export type Executors = {
 const SIGNATURE_CITE_MAX = 100;
 
 /** One-line, length-capped signature (whitespace collapsed). Shared with the CLI JSON builders. */
-export function shortSignature(sig: string): string {
+export function shortSignature(sig: string, max = SIGNATURE_CITE_MAX): string {
   const one = sig.replace(/\s+/g, ' ').trim();
-  return one.length > SIGNATURE_CITE_MAX ? `${one.slice(0, SIGNATURE_CITE_MAX)}…` : one;
+  return one.length > max ? `${one.slice(0, max)}…` : one;
 }
 
 /**
@@ -109,14 +109,42 @@ export function moreFooter(
  *   targets (impact, who_calls, …) pass false: a dependant's parameter list is
  *   rarely what the reader needs and costs ~30% of the row.
  */
-function cite(s: SymbolRecord, full = false, sig = true): string {
+function cite(s: SymbolRecord, full = false, sig = true, base = ''): string {
   let sigText = sig && s.signature ? ` ${s.signature}` : '';
   if (sigText && !full) sigText = ` ${shortSignature(sigText)}`;
-  return `${s.qualified || s.name} [${s.kind}]${sigText}  ${s.file}:${s.startLine}`;
+  return `${s.qualified || s.name} [${s.kind}]${sigText}  ${shortFile(s.file, base)}:${s.startLine}`;
 }
 
 /** cite() without the signature: for rows that are only navigation targets. */
-const citeBare = (s: SymbolRecord): string => cite(s, false, false);
+const citeBare = (s: SymbolRecord, base = ''): string => cite(s, false, false, base);
+
+/**
+ * Longest directory prefix (`dir/dir/`) shared by every file in a listing.
+ * A same-area listing then prints short paths and declares the base once in
+ * its header instead of repeating `src/a/b/` on every row. '' when there is
+ * nothing shared worth stripping (or a single row) — callers skip the note.
+ */
+export function commonDir(files: readonly string[]): string {
+  if (files.length < 2) return '';
+  let prefix = files[0]!.split('/');
+  prefix = prefix.slice(0, -1); // never eat the basename
+  for (const f of files.slice(1)) {
+    const segs = f.split('/');
+    prefix = prefix.filter((seg, i) => i < segs.length - 1 && segs[i] === seg);
+    if (prefix.length === 0) return '';
+  }
+  return prefix.length > 0 ? `${prefix.join('/')}/` : '';
+}
+
+/** File path relative to a commonDir base (unchanged when it doesn't start with it). */
+export function shortFile(file: string, base: string): string {
+  return base !== '' && file.startsWith(base) ? file.slice(base.length) : file;
+}
+
+/** Header suffix declaring the elided base, so short rows stay resolvable. */
+export function baseNote(base: string): string {
+  return base === '' ? '' : ` (paths under ${base})`;
+}
 
 /**
  * Lines of a symbol's body to inline in a hit. Three lines is the point where
@@ -125,6 +153,12 @@ const citeBare = (s: SymbolRecord): string => cite(s, false, false);
  * anyway, which is why this is a hard cap rather than a parameter.
  */
 const PREVIEW_MAX_LINES = 3;
+/**
+ * Outline-only signature cap: a file-wide listing costs its signature cap once
+ * per row, so it trades more fidelity than a single find_symbol hit needs —
+ * the agent opens the file anyway when a row looks relevant.
+ */
+const OUTLINE_SIG_MAX = 64;
 /** Per-line cap, same reasoning as SIGNATURE_CITE_MAX: one hit stays one screen row. */
 const PREVIEW_LINE_MAX = 120;
 /** Continuation indent, matching the `from ...` continuation in renderBoundary. */
@@ -273,7 +307,7 @@ async function resolveOne(
         `"${name}" is ambiguous (${cands.length} definitions). Re-call qualified:\n` +
         cands
           .slice(0, AMBIGUOUS_MAX)
-          .map((c) => `  - ${cite(c)}`)
+          .map((c) => `  - ${cite(c, false, true, commonDir(cands.map((x) => x.file)))}`)
           .join('\n') +
         (cands.length > AMBIGUOUS_MAX ? `\n  … +${cands.length - AMBIGUOUS_MAX} more (pass \`path\` to narrow)` : ''),
     };
@@ -329,15 +363,16 @@ function groupSites(g: CallGroup): string {
 }
 
 /** One row per caller: `file:line` when it calls once, `file ×N (lines …)` when it calls repeatedly. */
-function callerRow(s: SymbolRecord, g: CallGroup): string {
+function callerRow(s: SymbolRecord, g: CallGroup, base = ''): string {
   const label = s.qualified || s.name;
-  if (g.n === 1) return `  - ${label} [${s.kind}]  ${s.file}:${g.lines[0] ?? 0}${groupFuzzy(g)}`;
-  // A module symbol is named by its path: don't print the file twice.
-  return `  - ${label} [${s.kind}]${label === s.file ? '' : `  ${s.file}`} ${groupSites(g)}${groupFuzzy(g)}`;
+  if (g.n === 1) return `  - ${label} [${s.kind}]  ${shortFile(s.file, base)}:${g.lines[0] ?? 0}${groupFuzzy(g)}`;
+  // A module symbol is named by its (base-elided) path: don't print the file twice.
+  const shownLabel = label === s.file ? shortFile(label, base) : label;
+  return `  - ${shownLabel} [${s.kind}]${label === s.file ? '' : `  ${shortFile(s.file, base)}`} ${groupSites(g)}${groupFuzzy(g)}`;
 }
 
 /** One row per callee: its declaration, plus the repeat count when called more than once. */
-const calleeRow = (s: SymbolRecord, g: CallGroup): string => `  - ${citeBare(s)}${g.n > 1 ? ` ${groupSites(g)}` : ''}${groupFuzzy(g)}`;
+const calleeRow = (s: SymbolRecord, g: CallGroup, base = ''): string => `  - ${citeBare(s, base)}${g.n > 1 ? ` ${groupSites(g)}` : ''}${groupFuzzy(g)}`;
 
 /**
  * @param offset rows to skip within `rows`
@@ -637,17 +672,21 @@ export function renderCallPaths(r: CallPaths, depth: number): string {
       m.set(n.id, `${n.name}:${n.startLine}`);
     }
   }
-  const files = [...byFile].map(([f, m]) => `${f}: ${[...m.values()].join(', ')}`);
+  const pathBase = commonDir([...byFile.keys()]);
+  const files = [...byFile].map(([f, m]) => `${shortFile(f, pathBase)}: ${[...m.values()].join(', ')}`);
   const anyFuzzy = r.paths.some((p) => p.fuzzy.some(Boolean));
   const more = r.more > 0 ? `\n${r.moreCapped ? `${r.more}+` : `+${r.more}`} more path(s) (raise limit)` : '';
-  return `${r.paths.length}${r.more > 0 ? '+' : ''} path(s) ${head}, ${r.hops} hop(s)${anyFuzzy ? ' (~> fuzzy)' : ''}:\n${chains.join('\n')}${more}\n${files.join('\n')}`;
+  return `${r.paths.length}${r.more > 0 ? '+' : ''} path(s) ${head}, ${r.hops} hop(s)${anyFuzzy ? ' (~> fuzzy)' : ''}${baseNote(pathBase)}:\n${chains.join('\n')}${more}\n${files.join('\n')}`;
 }
 
 export function renderClassInfo(c: ClassInfo, limit: number): string {
   const s = c.seed;
-  const lines = [`${nameOf(s)} [${s.kind}]  ${s.file}:${s.startLine}-${s.endLine}`];
+  // One base for every file this answer mentions (seed, hierarchy, users):
+  // paths print short and the base is declared once in the header.
+  const base = commonDir([s.file, ...c.ancestors.map((n) => n.symbol.file), ...c.descendants.map((n) => n.symbol.file), ...c.users.map((u) => u.symbol.file)]);
+  const lines = [`${nameOf(s)} [${s.kind}]  ${shortFile(s.file, base)}:${s.startLine}-${s.endLine}${baseNote(base)}`];
   const refs = (nodes: HierarchyNode[]): string => {
-    const shown = nodes.slice(0, limit).map((n) => `${nameOf(n.symbol)}${n.depth > 1 ? ` (+${n.depth})` : ''} ${n.symbol.file === s.file ? '' : `${n.symbol.file}:`}${n.symbol.startLine}${n.confidence === 'resolved' ? '' : ' ~'}`);
+    const shown = nodes.slice(0, limit).map((n) => `${nameOf(n.symbol)}${n.depth > 1 ? ` (+${n.depth})` : ''} ${n.symbol.file === s.file ? '' : `${shortFile(n.symbol.file, base)}:`}${n.symbol.startLine}${n.confidence === 'resolved' ? '' : ' ~'}`);
     return shown.join(', ') + (nodes.length > limit ? `, +${nodes.length - limit} more` : '');
   };
   lines.push(c.ancestors.length ? `extends/implements: ${refs(c.ancestors)}` : 'extends/implements: none');
@@ -672,7 +711,7 @@ export function renderClassInfo(c: ClassInfo, limit: number): string {
       if (shown >= limit) break;
       const take = us.slice(0, limit - shown);
       shown += take.length;
-      lines.push(`  ${file}: ${take.map((u) => `${nameOf(u.symbol)}:${u.line}${u.fuzzy ? ' ~' : ''}`).join(', ')}${take.length < us.length ? `, +${us.length - take.length}` : ''}`);
+      lines.push(`  ${shortFile(file, base)}: ${take.map((u) => `${nameOf(u.symbol)}:${u.line}${u.fuzzy ? ' ~' : ''}`).join(', ')}${take.length < us.length ? `, +${us.length - take.length}` : ''}`);
     }
     if (shown < c.users.length) lines.push(`  +${c.users.length - shown} more (raise limit)`);
   }
@@ -702,9 +741,15 @@ export function createExecutors(deps: ExecutorDeps): Executors {
     if (members.length > 0) {
       // Members get the capped one-line citation: the type's own signature
       // above is the full-fidelity part, and a large class would otherwise
-      // dump every method's untruncated signature into one answer.
+      // dump every method's untruncated signature into one answer. The owner's
+      // qualified prefix and file are implied by the header, so rows carry
+      // only the member name and line.
       lines.push(`\nmembers (${members.length}):`);
-      for (const m of members.slice(0, MEMBERS_MAX)) lines.push(`  - ${cite(m)}`);
+      for (const m of members.slice(0, MEMBERS_MAX)) {
+        const sig = m.signature ? ` ${shortSignature(m.signature)}` : '';
+        const loc = m.file === s.file ? `:${m.startLine}` : `  ${m.file}:${m.startLine}`;
+        lines.push(`  - ${m.name} [${m.kind}]${sig}${loc}`);
+      }
       if (members.length > MEMBERS_MAX) lines.push(`… +${members.length - MEMBERS_MAX} more (use outline on ${s.file})`);
     }
     return lines.join('\n');
@@ -732,7 +777,8 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       `${res.changed.length} changed symbol(s) across ${new Set(res.changed.map((c) => c.symbol.file)).size} file(s):`
     );
     const changed = paginate(res.changed, input.limit, 0, { max: 200 });
-    for (const c of changed.page) lines.push(`  * ${citeBare(c.symbol)}`);
+    const changedBase = commonDir(changed.page.map((c) => c.symbol.file));
+    for (const c of changed.page) lines.push(`  * ${citeBare(c.symbol, changedBase)}`);
     if (changed.note) lines.push(changed.note.trimStart());
 
     if (res.dependants.length === 0) {
@@ -740,21 +786,23 @@ export function createExecutors(deps: ExecutorDeps): Executors {
     } else {
       const external = res.dependants.filter((d) => !d.alsoChanged);
       const { page, note } = paginate(external, input.limit, input.offset, { max: 200, canOffset: true });
+      const depBase = commonDir(page.map((d) => d.symbol.file));
       const trunc = res.truncated ? ` (walk truncated at depth ${input.depth})` : '';
-      lines.push(`\n${external.length} dependant(s)${kindNote} outside the change${trunc}:`);
+      lines.push(`\n${external.length} dependant(s)${kindNote} outside the change${baseNote(depBase)}${trunc}:`);
       // seedCount is the payload a per-symbol impact call cannot give: a
       // dependant reached from several changed symbols is one review, not N.
       lines.push(
         page
           .map((d) => {
             const shared = d.viaSeeds.length > 1 ? `  [via ${d.viaSeeds.length} changed symbols]` : '';
-            return `  - d${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}${shared}`;
+            return `  - d${d.depth} ${citeBare(d.symbol, depBase)}${fuzzyTag(d.confidence)}${shared}`;
           })
           .join('\n') + note
       );
       const files = paginate(res.affectedFiles, input.limit, 0, { max: 200 });
-      lines.push(`\n${res.affectedFiles.length} file(s) to re-check:`);
-      for (const f of files.page) lines.push(`  ${f}`);
+      const fileBase = commonDir(files.page);
+      lines.push(`\n${res.affectedFiles.length} file(s) to re-check${baseNote(fileBase)}:`);
+      for (const f of files.page) lines.push(`  ${shortFile(f, fileBase)}`);
       if (files.note) lines.push(files.note.trimStart());
     }
 
@@ -790,15 +838,16 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         return hadAny ? `No symbol named "${input.name}" (after filters).` : await symbolMiss(store, input.name, '');
       }
       const { page, note } = paginate(syms, input.limit, input.offset, { max: 50, canOffset: true });
+      const hitBase = commonDir(page.map((s) => s.file));
       const body = page
         .map((s) => {
-          const line = `  - ${cite(s)}`;
+          const line = `  - ${cite(s, false, true, hitBase)}`;
           if (!input.preview) return line;
           const p = renderPreview(s, deps.readSource);
           return p ? `${line}\n${p}` : line;
         })
         .join('\n');
-      return `${page.length} definition(s) for "${input.name}":\n` + body + note;
+      return `${page.length} definition(s) for "${input.name}"${baseNote(hitBase)}:\n` + body + note;
     },
 
     async outline(input) {
@@ -806,19 +855,29 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       if ('error' in p) return p.message;
       const syms = await store.outline(p.path);
       if (syms.length === 0) return `${p.note}${p.path} is indexed but declares no symbols.`;
+      // Members are listed right under their owner, so repeating the owner's
+      // qualified name on every row is pure token redundancy: `.member`,
+      // indented under the owner row, says the same thing for a fraction of
+      // the cost. The module symbol is the header line itself, so it drops.
+      const qualifieds = new Set(syms.map((s) => s.qualified || s.name));
+      const rows = syms
+        .filter((s) => s.kind !== 'module')
+        .map((s) => {
+          let q = s.qualified || s.name;
+          let indent = '';
+          for (;;) {
+            const i = Math.max(q.lastIndexOf('.'), q.lastIndexOf('::'));
+            if (i <= 0 || !qualifieds.has(q.slice(0, i))) break;
+            q = q.slice(i);
+            indent += '  ';
+          }
+          const sig = s.signature ? ` ${shortSignature(s.signature, OUTLINE_SIG_MAX)}` : '';
+          return `  ${s.startLine}:${indent} ${q} [${s.kind}]${sig}`;
+        });
       // Same rationale as cite(): a multi-line signature interpolated verbatim
       // would blow up a file-wide listing far worse than a single find_symbol
       // hit does.
-      return (
-        p.note +
-        `${p.path} — ${syms.length} symbols:\n` +
-        syms
-          .map((s) => {
-            const sig = s.signature ? ` ${shortSignature(s.signature)}` : '';
-            return `  ${s.startLine}: ${s.qualified || s.name} [${s.kind}]${sig}`;
-          })
-          .join('\n')
-      );
+      return `${p.note}${p.path} — ${rows.length} symbols:\n${rows.join('\n')}`;
     },
 
     async impact(input) {
@@ -838,15 +897,16 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       if (!res) return `No symbol id for "${input.name}".`;
       if (res.dependants.length === 0) return `Nothing depends on ${cite(res.seed)} within ${input.depth} hop(s)${kindNote}.`;
       const { page, note } = paginate(res.dependants, input.limit, input.offset, { max: 200, canOffset: true });
+      const depBase = commonDir(page.map((d) => d.symbol.file));
       const trunc = res.capped
         ? ` (walk capped at ${IMPACT_MAX_NODES} nodes — a hub; narrow with kinds or depth)`
         : res.truncated
           ? ` (walk truncated at depth ${input.depth})`
           : '';
-      const body = page.map((d) => `  - d${d.depth} ${citeBare(d.symbol)}${fuzzyTag(d.confidence)}`).join('\n');
+      const body = page.map((d) => `  - d${d.depth} ${citeBare(d.symbol, depBase)}${fuzzyTag(d.confidence)}`).join('\n');
       // An agent must never mistake a filtered list for a complete one.
       const hiddenNote = res.hiddenTestEdges > 0 ? `\n(… ${res.hiddenTestEdges} test-file edge(s) hidden; pass includeTests to see them)` : '';
-      return `${res.dependants.length} dependant(s)${kindNote} of ${res.seed.qualified || res.seed.name}${trunc}:\n${body}${note}${hiddenNote}`;
+      return `${res.dependants.length} dependant(s)${kindNote} of ${res.seed.qualified || res.seed.name}${baseNote(depBase)}${trunc}:\n${body}${note}${hiddenNote}`;
     },
 
     async class_diagram(input) {
@@ -854,7 +914,7 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       if ('error' in res) {
         const scope = input.path ? ` under "${input.path}"` : '';
         if (res.error === 'not_found') return `No class/interface/struct/trait/enum named "${res.name}"${scope}.`;
-        const rows = res.candidates.slice(0, PATHS_SHOWN).map((c) => `  - ${citeBare(c)}`);
+        const rows = res.candidates.slice(0, PATHS_SHOWN).map((c) => `  - ${citeBare(c, commonDir(res.candidates.slice(0, PATHS_SHOWN).map((x) => x.file)))}`);
         return `"${res.name}" is ambiguous (${res.candidates.length} types); pass path or a qualified name:\n${rows.join('\n')}`;
       }
       if (res.types.length === 0) return `No classes/interfaces/structs/traits/enums indexed${input.path ? ` under "${input.path}"` : ''}.`;
@@ -908,12 +968,13 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       // Callers are cited at the *reference site* (`EdgeRecord.line` is in the
       // caller's file), not at the caller's declaration. For callees the edge
       // line belongs to the seed's file, so the callee's declaration stands.
-      const body = page.map(({ s, g }) => (input.direction === 'callers' ? callerRow(s!, g) : calleeRow(s!, g))).join('\n');
+      const callBase = commonDir(page.map(({ s }) => s!.file));
+      const body = page.map(({ s, g }) => (input.direction === 'callers' ? callerRow(s!, g, callBase) : calleeRow(s!, g, callBase))).join('\n');
       // An agent must never mistake a filtered list for a complete one.
       const hiddenNote = hiddenTestCount > 0 ? `\n(… ${hiddenTestCount} test-file ${input.direction === 'callers' ? 'caller' : 'callee'}(s) hidden; pass includeTests to see them)` : '';
       const sites = input.direction === 'callers' ? ' (file:line = call site)' : '';
       const total = groups.length === filtered.length ? '' : ` / ${filtered.length} call sites`;
-      return `${groups.length} ${input.direction}${total} of ${r.sym.qualified || r.sym.name}${sites}:\n${body}${note}${hiddenNote}`;
+      return `${groups.length} ${input.direction}${total} of ${r.sym.qualified || r.sym.name}${sites}${baseNote(callBase)}:\n${body}${note}${hiddenNote}`;
     },
 
     async class_info(input) {
@@ -936,8 +997,9 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const all = await store.fileEdges(p.path, dir, { transitive: input.transitive, limit: PROBE_MAX.fileDeps + 1 });
       if (all.length === 0) return `${p.note}No ${dir} for ${p.path}.`;
       const { page, note } = paginate(all, input.limit, 0, { max: 200, atLeast: all.length > PROBE_MAX.fileDeps });
-      const body = page.map((d) => `  - ${input.transitive ? `d${d.depth} ` : ''}${d.path}:${d.line}`).join('\n');
-      return `${p.note}${all.length > PROBE_MAX.fileDeps ? `${PROBE_MAX.fileDeps}+` : all.length} ${dir} of ${p.path}:\n${body}${note}`;
+      const depBase = commonDir(page.map((d) => d.path));
+      const body = page.map((d) => `  - ${input.transitive ? `d${d.depth} ` : ''}${shortFile(d.path, depBase)}:${d.line}`).join('\n');
+      return `${p.note}${all.length > PROBE_MAX.fileDeps ? `${PROBE_MAX.fileDeps}+` : all.length} ${dir} of ${p.path}${baseNote(depBase)}:\n${body}${note}`;
     },
 
     async module_map(input) {
@@ -970,14 +1032,16 @@ export function createExecutors(deps: ExecutorDeps): Executors {
           const noteText = (n: DeadCodeCandidate['note']): string =>
             n === 'type-only' ? '  [type-only — no reference edges are emitted for type positions]' : n ? `  [${n}]` : '';
           const { page, note } = pageOf(c);
-          return `${page.length} dead-code candidate(s) — verify each (syntactic only):\n` +
-            page.map((x) => `  - ${citeBare(x.symbol)}${noteText(x.note)}`).join('\n') + note;
+          const deadBase = commonDir(page.map((x) => x.symbol.file));
+          return `${page.length} dead-code candidate(s) — verify each (syntactic only)${baseNote(deadBase)}:\n` +
+            page.map((x) => `  - ${citeBare(x.symbol, deadBase)}${noteText(x.note)}`).join('\n') + note;
         }
         case 'fan_out': {
           const rows = await store.hotspots({ pathPrefix: input.pathPrefix, limit: probe, offset: input.offset });
           if (rows.length === 0) return 'No functions with outgoing calls found.';
           const { page, note } = pageOf(rows);
-          return `Top ${page.length} by call fan-out:\n` + page.map((s) => `  - ${citeBare(s)}`).join('\n') + note;
+          const fanBase = commonDir(page.map((s) => s.file));
+          return `Top ${page.length} by call fan-out${baseNote(fanBase)}:\n` + page.map((s) => `  - ${citeBare(s, fanBase)}`).join('\n') + note;
         }
         case 'cycles': {
           const cycles = await store.findCycles({ edge: 'DEPENDS_ON', scope: input.scope, pathPrefix: input.pathPrefix, limit: PROBE_MAX.cycles + 1 });
@@ -1004,14 +1068,16 @@ export function createExecutors(deps: ExecutorDeps): Executors {
           if (res.total === 0) return 'No anti-patterns found (given filters).';
           const left = res.total - input.offset - res.findings.length;
           const note = left > 0 ? moreFooter(left, { limit: input.limit, offset: input.offset, max: 100, canOffset: true }) : '';
-          return `${res.total} anti-pattern finding(s), most severe first (severity = % of threshold; "likely" = heuristic):\n` +
-            res.findings.map((f) => `  - [${f.severity}] ${ANTI_PATTERN_LABEL[f.kind]}${f.likely ? ' (likely)' : ''} ${citeBare(f.symbol)} — ${f.evidence}`).join('\n') + note;
+          const antiBase = commonDir(res.findings.map((f) => f.symbol.file));
+          return `${res.total} anti-pattern finding(s), most severe first (severity = % of threshold; "likely" = heuristic)${baseNote(antiBase)}:\n` +
+            res.findings.map((f) => `  - [${f.severity}] ${ANTI_PATTERN_LABEL[f.kind]}${f.likely ? ' (likely)' : ''} ${citeBare(f.symbol, antiBase)} — ${f.evidence}`).join('\n') + note;
         }
         case 'test_gap': {
           const rows = await store.untested({ pathPrefix: input.pathPrefix, excludePath: input.excludePath, limit: probe, offset: input.offset });
           if (rows.length === 0) return 'No untested exported symbols (given filters).';
           const { page, note } = pageOf(rows);
-          return `${page.length} exported symbol(s) with no test reference:\n` + page.map((s) => `  - ${citeBare(s)}`).join('\n') + note;
+          const gapBase = commonDir(page.map((s) => s.file));
+          return `${page.length} exported symbol(s) with no test reference${baseNote(gapBase)}:\n` + page.map((s) => `  - ${citeBare(s, gapBase)}`).join('\n') + note;
         }
       }
     },
@@ -1067,8 +1133,9 @@ export function createExecutors(deps: ExecutorDeps): Executors {
       const mode = invalid ? ' (invalid regex, matched literally)' : '';
       if (symbols.length === 0) return `No symbols match "${input.pattern}"${mode}.`;
       const { page, note } = paginate(symbols, input.limit, 0, { max: 100, atLeast: symbols.length > PROBE_MAX.grep });
-      return `${symbols.length > PROBE_MAX.grep ? `${PROBE_MAX.grep}+` : symbols.length} symbol(s) match "${input.pattern}"${mode}:\n` +
-        page.map((s) => `  - ${cite(s)}`).join('\n') + note;
+      const grepBase = commonDir(page.map((s) => s.file));
+      return `${symbols.length > PROBE_MAX.grep ? `${PROBE_MAX.grep}+` : symbols.length} symbol(s) match "${input.pattern}"${mode}${baseNote(grepBase)}:\n` +
+        page.map((s) => `  - ${cite(s, false, true, grepBase)}`).join('\n') + note;
     },
 
     async brief() {
@@ -1104,7 +1171,7 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         const symbols = await store.outline(p.path);
         const mod = await moduleLines(p.path);
         const lines = [`${p.note}Context pack for ${p.path} (module ${mod.key}):`];
-        lines.push(symbols.length ? section(`${symbols.length} symbol(s)`, symbols, (s) => `  - ${cite(s)}`).trimStart() : 'No indexed symbols.');
+        lines.push(symbols.length ? section(`${symbols.length} symbol(s)`, symbols, (s) => `  - ${cite(s, false, true, commonDir(symbols.map((x) => x.file)))}`).trimStart() : 'No indexed symbols.');
         lines.push(`\nModule ${mod.key}:`, ...mod.lines);
         return lines.join('\n');
       }
@@ -1136,21 +1203,22 @@ export function createExecutors(deps: ExecutorDeps): Executors {
         groups: CallGroup[],
         shown: CallGroup[],
         syms: Map<number, SymbolRecord>,
-        row: (s: SymbolRecord, g: CallGroup) => string,
+        row: (s: SymbolRecord, g: CallGroup, base?: string) => string,
         empty: string
       ): string => {
         if (groups.length === 0) return `\n${empty}`;
         const note = groups.length > input.limit ? moreFooter(groups.length - input.limit, { limit: input.limit, max: 50 }) : '';
-        const body = shown.flatMap((g) => (syms.has(g.id) ? [row(syms.get(g.id)!, g)] : [])).join('\n');
-        return `\n${groups.length} ${title}:\n` + body + note;
+        const callBase = commonDir(shown.map((g) => syms.get(g.id)!).filter(Boolean).map((s) => s.file));
+        const body = shown.flatMap((g) => (syms.has(g.id) ? [row(syms.get(g.id)!, g, callBase)] : [])).join('\n');
+        return `\n${groups.length} ${title}${baseNote(callBase)}:\n` + body + note;
       };
       lines.push(listed('caller(s)', callerGroups, callerPage, callerSyms, callerRow, 'No callers.'));
       lines.push(listed('callee(s)', calleeGroups, calleePage, calleeSyms, calleeRow, 'No callees.'));
       if (hierarchyRes && hierarchyRes.ancestors.length > 0) {
-        lines.push(section('Extends/implements', hierarchyRes.ancestors, (a) => `  - ${citeBare(a.symbol)}`));
+        lines.push(section('Extends/implements', hierarchyRes.ancestors, (a) => `  - ${citeBare(a.symbol, commonDir(hierarchyRes.ancestors.map((x) => x.symbol.file)))}`));
       }
       if (hierarchyRes && hierarchyRes.descendants.length > 0) {
-        lines.push(section('Extended/implemented by', hierarchyRes.descendants, (d) => `  - ${citeBare(d.symbol)}`));
+        lines.push(section('Extended/implemented by', hierarchyRes.descendants, (d) => `  - ${citeBare(d.symbol, commonDir(hierarchyRes.descendants.map((x) => x.symbol.file)))}`));
       }
       lines.push(`\nModule ${mod.key}:`, ...mod.lines);
       return lines.join('\n');

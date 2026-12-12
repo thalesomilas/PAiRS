@@ -682,10 +682,9 @@ describe('misses: path resolution, did-you-mean, caller grouping', () => {
 
   it('who_calls collapses repeat callers to one row with ×N and the first lines', async () => {
     const out = await x.who_calls({ name: 'target', direction: 'callers', includeFuzzy: true, includeTests: true, limit: 20 });
-    expect(out.split('\n')[0]).toBe('2 callers / 4 call sites of target (file:line = call site):');
-    expect(out).toContain('  - caller [function]  src/use.ts ×3 (lines 3, 4, 5)');
-    expect(out).toContain('  - once [function]  src/use.ts:8');
-    expect(out.match(/src\/use\.ts/g)).toHaveLength(2);
+    expect(out.split('\n')[0]).toBe('2 callers / 4 call sites of target (file:line = call site) (paths under src/):');
+    expect(out).toContain('  - caller [function]  use.ts ×3 (lines 3, 4, 5)');
+    expect(out).toContain('  - once [function]  use.ts:8');
   });
 
   it('who_calls footer and limit count distinct callers', async () => {

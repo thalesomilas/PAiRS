@@ -108,8 +108,9 @@ describe('token budget', () => {
     expect(rows.length).toBe(cases.length);
     for (const r of rows) {
       expect(r.proseTok).toBeGreaterThan(0);
-      // Guard-rail: no single default prose answer may exceed ~4k tokens.
-      expect(r.proseTok).toBeLessThan(4000 + (r.label.includes('module_map') ? 2000 : 0));
+      // Guard-rail: no single default prose answer may exceed ~2.4k tokens
+      // (worst measured case today: outline of a 1.5k-line file, ~1.6k).
+      expect(r.proseTok).toBeLessThan(2400 + (r.label.includes('module_map') ? 2000 : 0));
     }
   }, 120_000);
 });

@@ -5,7 +5,7 @@ description: Code-graph queries (definitions, callers, impact, outlines) via the
 
 # PAiRS
 
-`pairs <tool> ...` answers from a prebuilt code graph in a few hundred tokens, as prose. Copilot gets the agent tools (find_symbol, outline, grep_symbols, who_calls, impact, class_info, file_deps, module_map, rename_symbol) as language model tools.
+`pairs <tool> ...` answers from a prebuilt code graph in a few hundred tokens, as prose. Copilot gets the agent tools (find_symbol, outline, grep_symbols, who_calls, impact, class_info, file_deps, module_map, rename_symbol, context_pack) as language model tools.
 
 - Works from any subdirectory or git worktree: root = nearest dir with `.pairs/index.db` or `.git` (`--root <dir>` / `PAIRS_ROOT` override).
 - First use auto-indexes (a worktree seeds from the main worktree's index); queries refresh changed files first (`--no-refresh` skips).

@@ -1,7 +1,7 @@
 {
   "name": "pairs",
   "displayName": "PAiRS",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Code-graph index for AI coding agents: symbol search, call graphs, blast-radius analysis and safe atomic renames — as Copilot tools and a CLI.",
   "publisher": "ThalesoMilas",
   "license": "MIT",
@@ -338,7 +338,8 @@
               "file_deps",
               "module_map",
               "rename_symbol",
-              "grep_symbols"
+              "grep_symbols",
+              "context_pack"
             ]
           },
           "default": [],
@@ -787,6 +788,32 @@
           "required": [
             "pattern"
           ]
+        }
+      },
+      {
+        "name": "pairs_context_pack",
+        "displayName": "PAiRS: context pack",
+        "toolReferenceName": "pairsContextPack",
+        "modelDescription": "One call bundling a symbol's or file's definition, callers, callees, type hierarchy and module deps. Use instead of several separate calls.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Symbol name. Give this or `path`."
+            },
+            "path": {
+              "type": "string",
+              "description": "Workspace-relative file path. Give this or `name`."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "Max items per section."
+            }
+          }
         }
       }
     ]

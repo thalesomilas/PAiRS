@@ -93,11 +93,11 @@ describe('who_calls trees/paths and class_info', () => {
 
   it('lists shortest paths entry -> target, grouped by file', async () => {
     const out = await x.who_calls(call({ from: 'main', depth: 3 }));
-    expect(out).toContain('2 path(s) main -> leaf, 3 hop(s)');
+    expect(out).toContain('2 path(s) main -> leaf, 3 hop(s) (paths under src/)');
     expect(out).toContain('main > top > mid > leaf');
     expect(out).toContain('main > top > alt > leaf');
-    expect(out).toContain('src/calls.ts: ');
-    expect(out.match(/src\/main\.ts/g)).toHaveLength(1);
+    expect(out).toContain('calls.ts: ');
+    expect(out.match(/src\/calls\.ts/g) ?? []).toHaveLength(0);
   });
 
   it('reports no path within the hop budget', async () => {
@@ -110,13 +110,13 @@ describe('who_calls trees/paths and class_info', () => {
 
   it('class_info bundles hierarchy, members and users by file', async () => {
     const out = await x.class_info(codeToolSchemas.class_info.input.parse({ name: 'Shape' }));
-    expect(out).toContain('Shape [class]  src/shapes.ts:4-12');
+    expect(out).toContain('Shape [class]  shapes.ts:4-12 (paths under src/)');
     expect(out).toMatch(/extends\/implements: Named/);
     expect(out).toMatch(/subtypes: Circle/);
     expect(out).toMatch(/members \(\d+\):/);
     expect(out).toMatch(/method area:9/);
-    expect(out).toMatch(/src\/use\.ts: .*describe/);
-    expect(out.match(/src\/use\.ts/g)).toHaveLength(1);
+    expect(out).toMatch(/use\.ts: .*describe/);
+    expect(out.match(/src\/use\.ts/g) ?? []).toHaveLength(0);
   });
 
   it('class_info on a type with no relations stays short', async () => {
