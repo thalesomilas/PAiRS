@@ -96,6 +96,9 @@ export function moreFooter(
   const max = o.max ?? 200;
   const n = `${more}${o.atLeast ? '+' : ''}`;
   if (o.canOffset && (offset > 0 || o.limit + more > max)) return `\n… +${n} more (pass offset=${offset + o.limit})`;
+  // Already at the limit cap with no offset support: `limit=N` cannot reveal
+  // the hidden rows — point the caller at filtering instead.
+  if (o.limit >= max) return `\n… +${n} more (results capped at ${max}; narrow with a filter)`;
   return `\n… +${n} more (pass limit=${Math.min(o.limit + more + offset, max)})`;
 }
 
@@ -277,7 +280,8 @@ async function resolveOne(
   }
   if (hit.length === 0) return { message: await symbolMiss(store, name) };
   if (hit.length === 1) return { sym: hit[0]! };
-  // lookup returned an exact multi-match array (same qualified in >1 file).
+  // Unreachable: `store.lookup` wraps every >1-row result in the `ambiguous`
+  // object handled above. Kept as a type-level fallback only.
   const chosen = pathHint ? hit.find((c) => pathMatchesHint(c.file, pathHint)) : undefined;
   return { sym: chosen ?? hit[0]! };
 }

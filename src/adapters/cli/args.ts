@@ -88,6 +88,13 @@ const IGNORED_FLAGS: Partial<Record<CodeToolName, string[]>> = {
   grep_symbols: ['regex', 'isRegex'],
 };
 
+/** Per-tool flag rewrites for non-alias commands (applied before parsing). */
+const TOOL_REWRITES: Partial<Record<CodeToolName, (argv: readonly string[]) => string[]>> = {
+  // CHANGELOG 0.28.x promised `--staged` on both spellings of diff impact;
+  // `--rev` already maps through FLAG_ALIASES.
+  impact: rewriteDiffImpactArgs,
+};
+
 /** The tool a command runs (itself, or an alias's target), or undefined for a non-tool command. */
 export function resolveTool(command: string | undefined): { tool: CodeToolName; alias?: CliAlias } | undefined {
   if (command === undefined) return undefined;
@@ -262,7 +269,8 @@ export function parseToolArgs(command: string, inputArgv: readonly string[]): Pa
   const resolved = resolveTool(command);
   if (!resolved) return { ok: false, error: `Unknown command "${command}".` };
   const { tool, alias } = resolved;
-  const argv = alias?.rewrite ? alias.rewrite(inputArgv) : inputArgv;
+  const rewrite = alias?.rewrite ?? TOOL_REWRITES[tool];
+  const argv = rewrite ? rewrite(inputArgv) : inputArgv;
   const fields = toolFields(tool);
   const spec = alias?.positionals ?? TOOL_ARG_SPECS[tool];
   const raw: Record<string, unknown> = {};

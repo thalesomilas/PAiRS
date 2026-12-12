@@ -48,6 +48,7 @@ import { assertReadOnlySql } from './codeStore';
 import { importCandidatePaths, isExternalSpecifier } from './importPath';
 import { bareName, baseOf, maxTypoDistance, rankClosestPaths, rankNameSuggestions } from './nameSuggest';
 import type { SqlConnectionLike, SqlDriver, SqlStatement } from './sqliteDriver';
+import { isMissingTableError } from './sqliteDriver';
 import { isBuiltinMember } from './builtinMembers';
 import { ALL_TABLES, REFERENCE_EDGE_KINDS, SCHEMA_DDL, SCHEMA_INDEXES, SCHEMA_VERSION } from './sqlSchema';
 
@@ -165,6 +166,20 @@ function placeholders(n: number): string {
   return new Array(n).fill('?').join(',');
 }
 
+/**
+ * Parse a persisted `PendingRef.receiverPath`. A corrupt value must degrade
+ * that one ref to "no chain" rather than abort the whole resolve pass.
+ */
+function tryParseReceiverPath(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((s): s is string => typeof s === 'string');
+  } catch {
+    return null;
+  }
+}
+
 export class SqliteCodeStore implements CodeStore {
   private symbolIndex: SymbolIndex | null = null;
   private stmts = new Map<string, SqlStatement>();
@@ -231,7 +246,7 @@ export class SqliteCodeStore implements CodeStore {
   private transaction<T>(fn: () => T): T {
     if (this.inTx) return fn(); // nested call joins the outer transaction
     this.inTx = true;
-    this.conn.exec('BEGIN');
+    this.conn.exec('BEGIN IMMEDIATE');
     try {
       const out = fn();
       this.conn.exec('COMMIT');
@@ -256,8 +271,13 @@ export class SqliteCodeStore implements CodeStore {
     try {
       const r = this.conn.prepare(`SELECT value FROM Meta WHERE key = 'schema_version'`).get();
       existing = r ? Number(r.value) : null;
-    } catch {
-      existing = null; // Meta doesn't exist yet — fresh database.
+    } catch (err) {
+      // Only a missing Meta table means "fresh database". Any other failure
+      // (busy, I/O, corruption) must propagate: treating it as fresh would
+      // stamp the current schema_version onto an old-shaped index, and every
+      // later insert would fail on missing columns (see resetSync's comment).
+      if (!isMissingTableError(err)) throw err;
+      existing = null;
     }
     if (existing !== null && existing !== SCHEMA_VERSION) {
       this.resetSync();
@@ -1232,7 +1252,7 @@ export class SqliteCodeStore implements CodeStore {
           callerQualified,
           r.receiverType ? String(r.receiverType) : null,
           true,
-          r.receiverPath ? (JSON.parse(String(r.receiverPath)) as string[]) : null
+          r.receiverPath ? tryParseReceiverPath(String(r.receiverPath)) : null
         );
         if (resolved === 'unresolved') {
           // Full-index pass: every file has declared, so this names something
@@ -1685,14 +1705,22 @@ export class SqliteCodeStore implements CodeStore {
     let frontier = [path];
     for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
       const [anchor, other] = direction === 'imports' ? ['a', 'b'] : ['b', 'a'];
-      const rows = this.all(
-        `SELECT DISTINCT ${other}.file AS path, e.line AS line
-         FROM Edge e
-         JOIN Symbol a ON a.id = e.src
-         JOIN Symbol b ON b.id = e.dst
-         WHERE e.kind = 'DEPENDS_ON' AND ${anchor}.file IN (${placeholders(frontier.length)}) AND a.file <> b.file`,
-        ...frontier
-      );
+      const rows: Array<Record<string, unknown>> = [];
+      // Chunk the frontier: a transitive walk on a wide graph can otherwise
+      // exceed the host-parameter cap (see ID_CHUNK).
+      for (let i = 0; i < frontier.length; i += ID_CHUNK) {
+        const chunk = frontier.slice(i, i + ID_CHUNK);
+        rows.push(
+          ...this.all(
+            `SELECT DISTINCT ${other}.file AS path, e.line AS line
+             FROM Edge e
+             JOIN Symbol a ON a.id = e.src
+             JOIN Symbol b ON b.id = e.dst
+             WHERE e.kind = 'DEPENDS_ON' AND ${anchor}.file IN (${placeholders(chunk.length)}) AND a.file <> b.file`,
+            ...chunk
+          )
+        );
+      }
       const next: string[] = [];
       for (const r of rows) {
         const p = String(r.path);

@@ -35,6 +35,28 @@ function wordBoundaryRegex(name: string): RegExp {
   return new RegExp(`\\b${escaped}\\b`, 'g');
 }
 
+/** Receiver (member-access base) immediately before an occurrence, or '' for a bare name. */
+const RECEIVER_RE = /([\w$)\]]+(?:\s*\)?)?)\s*(?:\?\.|\.|::|->)\s*$/;
+
+/**
+ * True when every word-boundary occurrence of `re` on `line` has the same
+ * receiver (all bare counts as one). Differing receivers (`map.get(x);
+ * cache.get(x);`) mean the occurrences may be distinct same-named symbols,
+ * and a blanket replace would rewrite an unrelated one.
+ */
+function allReceiversEqual(line: string, re: RegExp): boolean {
+  re.lastIndex = 0;
+  let receiver: string | null = null;
+  for (const m of line.matchAll(re)) {
+    const prefix = line.slice(Math.max(0, m.index - 80), m.index);
+    const r = RECEIVER_RE.exec(prefix)?.[1] ?? '';
+    if (receiver === null) receiver = r;
+    else if (receiver !== r) return false;
+  }
+  re.lastIndex = 0;
+  return true;
+}
+
 /** Every distinct file:line where `oldName` must be replaced: the definition plus direct reference sites. */
 async function collectSites(store: CodeStore, seed: SymbolRecord): Promise<Site[]> {
   const sites = new Map<string, Site>();
@@ -227,10 +249,22 @@ export async function planRename(
       if (!matches || matches.length === 0) {
         return { message: `${file}:${s.line} — "${seed.name}" not found at a word boundary; re-index and retry.` };
       }
-      // `re` is global: every word-boundary occurrence on the line is the same
-      // symbol, so rewriting all of them is correct — the schema's
-      // Edge(src,dst,kind,line) key collapses same-line duplicates into one
-      // site, and that one site stands for all occurrences on it.
+      // Same-line duplicates of the site collapse into one Edge row, and that
+      // row stands for every occurrence on the line — but only when all of
+      // them can be the same symbol. Two distinct same-named symbols can
+      // share a line (`map.get(k); cache.get(k);`), and replacing every match
+      // would corrupt the other one while still reporting success. Compare
+      // each occurrence's receiver (the expression before it); differing
+      // receivers mean distinct symbols, so abort (G2). Identical receivers
+      // (or all bare — the common `shared(); shared();` case) stay one site.
+      if (matches.length > 1 && !allReceiversEqual(original, re)) {
+        return {
+          message:
+            `${file}:${s.line} — "${seed.name}" occurs ${matches.length} times on this line with different ` +
+            `receivers, so they may be distinct same-named symbols. Rename them manually (or split the line) ` +
+            `and retry. No files were modified.`,
+        };
+      }
       lines[idx] = original.replace(re, newName);
     }
     rewritten.set(abs, lines.join('\n'));

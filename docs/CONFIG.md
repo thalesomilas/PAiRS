@@ -23,7 +23,7 @@ Quick guide to all configuration files in PAiRS.
 ## Critical Configuration Points
 
 ### Adapter Boundary Enforcement (G1 Rule)
-- **`eslint` config**: `no-restricted-imports` blocks `vscode` outside `src/adapters/vscode/extension.ts`
+- **`eslint` config**: `no-restricted-imports` blocks `vscode` outside `src/adapters/vscode/` (the adapter layer)
 - **Verified by**: `npm run lint` — fails if boundary violated
 - **Why**: Keeps core editor-agnostic; CLI and extension share same logic
 

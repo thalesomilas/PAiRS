@@ -162,7 +162,7 @@ Nothing runs while the window is hidden. Each diagram takes a few batched index 
 
 ### Status bar
 
-Bottom-right shows `pairs <N> sym · <P>% fuzzy` — total indexed symbols and the percentage resolved by fuzzy (name-only) matching rather than a verified reference. Lower fuzzy % means more reliable `impact`/`who_calls` results. Hover for a breakdown (files, symbols, edges, unresolved references); click to trigger a re-index.
+Bottom-right shows `pairs <N> sym · <P>% fuzzy` — total indexed symbols and the percentage resolved by fuzzy (name-only) matching rather than a verified reference. Lower fuzzy % means more reliable `impact`/`who_calls` results. Hover for a breakdown (files, symbols, edges, unresolved references); click to open the PAiRS actions menu (re-index, Module Map, and more).
 
 ### Copilot agent-mode tools
 
@@ -192,7 +192,7 @@ pairs <command> [args]
 
 | Command | Usage | Description |
 |---|---|---|
-| `index` | `pairs index [--rebuild]` | Full index (or full rebuild with `--rebuild`, dropping the store first). Prints a JSON report. |
+| `index` | `pairs index [--rebuild]` | Full index (or full rebuild with `--rebuild`, dropping the store first). Prints a prose summary. |
 | `stats` | `pairs stats [--json]` | Index size and resolution quality (files, symbols, edges, fuzzy rate): two lines of prose, or JSON with `--json`. |
 | `query` | `pairs query '<sql>'` | Raw read-only SQL against the graph schema (`File`, `Symbol`, `Edge`, `PendingRef`) for anything not covered by a dedicated command. |
 | `watch` | `pairs watch` | Indexes once, then watches the workspace and incrementally re-indexes on save. `Ctrl-C` to stop. |

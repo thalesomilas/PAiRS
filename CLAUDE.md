@@ -82,7 +82,7 @@ src/
 1. **Adapter Layer** (`adapters/`)
    - `vscode/extension.ts`: Activates the extension, opens workspace store, indexes, registers tools, writes Claude Code skill
    - `cli/index.ts`: CLI subcommand router; code tools answer in prose; `--json` (compact) / `--pretty` (indented) only for stats/coverage/query/files
-   - Adapter **never imports `vscode`** except in extension.ts (enforced by eslint `no-restricted-imports`)
+   - `vscode` is imported **only inside `adapters/vscode/`** (enforced by eslint `no-restricted-imports`)
 
 2. **Indexer** (`core/indexer/`)
    - `parserRegistryImpl.ts`: Language registry (tree-sitter WASM parsers)
@@ -317,7 +317,7 @@ pairs query 'SELECT * FROM Symbol LIMIT 10'  # Raw SQL
 
 ### Code Conventions
 
-- No `vscode` imports outside `adapters/vscode/extension.ts`.
+- No `vscode` imports outside `src/adapters/vscode/` (the adapter layer).
 - All queries through `CodeStore` facade (single entry point).
 - Tool descriptions (in schemas) are prose for agents; use them to guide tool choice.
 - Fuzzy edges are low-confidence; mark them in output and default to excluding them.

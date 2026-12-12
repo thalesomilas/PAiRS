@@ -2,13 +2,13 @@
 // devDependency — no native build step, no tree-sitter-cli needed) plus the
 // web-tree-sitter runtime's own tree-sitter.wasm, and the .scm query sources,
 // into dist/grammars/ so ParserRegistryImpl can load them at runtime with a
-// plain filesystem path (see src/index/parserRegistryImpl.ts).
+// plain filesystem path (see src/core/indexer/parserRegistryImpl.ts).
 //
 // Run automatically before each esbuild build (see esbuild.mjs); safe to
 // run standalone via `node scripts/fetch-grammars.mjs`.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const scriptsDir = fileURLToPath(new URL('.', import.meta.url));
@@ -88,7 +88,7 @@ export async function copyGrammarsAndQueries() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   await copyGrammarsAndQueries();
   // eslint-disable-next-line no-console
   console.log(`Copied grammars to ${outDir} and queries to ${queriesOutDir}`);

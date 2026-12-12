@@ -97,6 +97,18 @@ export function isLockClassError(err: unknown): boolean {
 }
 
 /**
+ * True when the statement failed because a referenced table does not exist —
+ * the one error class callers may interpret as "this is a fresh database".
+ * Anything else (busy, I/O, corruption) must propagate, never be mistaken
+ * for an empty store.
+ */
+export function isMissingTableError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const msg = String((err as { message?: unknown }).message ?? '');
+  return /no such table/i.test(msg);
+}
+
+/**
  * Node prints `ExperimentalWarning: SQLite is an experimental feature` on
  * first use. It is noise on every CLI invocation and every extension
  * activation, so drop that one warning and let every other through.

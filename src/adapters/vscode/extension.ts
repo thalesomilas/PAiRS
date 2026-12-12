@@ -1,8 +1,9 @@
 /**
- * VS Code extension shell. The ONLY file permitted to import
- * `vscode` (R10 — enforced by eslint no-restricted-imports); everything it
- * touches below the adapter boundary is the same editor-agnostic core the CLI
- * uses, so the extension host and headless CLI share one store and indexer.
+ * VS Code extension shell. Everything that imports
+ * `vscode` lives in `src/adapters/vscode/` (R10 — enforced by eslint
+ * no-restricted-imports); everything below the adapter boundary is the same
+ * editor-agnostic core the CLI uses, so the extension host and headless CLI
+ * share one store and indexer.
  *
  * On activation it: opens the workspace's `.pairs/index.db` SQLite store, indexes
  * the workspace, registers the code tools as VS Code Language Model Tools

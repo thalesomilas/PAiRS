@@ -18,7 +18,8 @@
   .
   (class_specifier
     name: (type_identifier) @name
-    (base_class_clause (type_identifier) @ref.extends)?) @def.class
+    (base_class_clause (type_identifier) @ref.extends)?
+    body: (field_declaration_list)) @def.class
 )
 
 (
@@ -26,14 +27,16 @@
   .
   (struct_specifier
     name: (type_identifier) @name
-    (base_class_clause (type_identifier) @ref.extends)?) @def.struct
+    (base_class_clause (type_identifier) @ref.extends)?
+    body: (field_declaration_list)) @def.struct
 )
 
 (
   (comment)? @doc
   .
   (enum_specifier
-    name: (type_identifier) @name) @def.enum
+    name: (type_identifier) @name
+    body: (enumerator_list)) @def.enum
 )
 
 (preproc_def name: (identifier) @name) @def.macro

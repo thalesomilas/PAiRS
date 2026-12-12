@@ -45,7 +45,12 @@ function pidAlive(pid: number): boolean {
 export function writeHeartbeat(pairsDir: string, now = Date.now()): void {
   try {
     fs.mkdirSync(pairsDir, { recursive: true });
-    fs.writeFileSync(path.join(pairsDir, HEARTBEAT_FILE), JSON.stringify({ pid: process.pid, updatedAt: now }), 'utf8');
+    // Atomic write (temp + rename): a concurrent reader must never observe a
+    // truncated heartbeat and conclude no watcher is alive.
+    const file = path.join(pairsDir, HEARTBEAT_FILE);
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, updatedAt: now }), 'utf8');
+    fs.renameSync(tmp, file);
   } catch {
     /* best effort */
   }

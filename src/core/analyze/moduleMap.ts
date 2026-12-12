@@ -177,7 +177,9 @@ export async function moduleMap(store: CodeStore, opts: ModuleMapOptions = {}): 
      GROUP BY a.file, b.file, e.confidence`
   );
 
-  const weight = new Map<string, number>(); // "from to" -> weight
+  // Keyed as from → to → weight: module keys are directory paths and may
+  // contain spaces, so a flat "from to" string key would split wrongly.
+  const weight = new Map<string, Map<string, number>>();
   const moduleSet = new Set<string>();
   const internal = new Map<string, number>();
   for (const r of rows) {
@@ -195,8 +197,12 @@ export async function moduleMap(store: CodeStore, opts: ModuleMapOptions = {}): 
     }
     moduleSet.add(from);
     moduleSet.add(to);
-    const key = `${from} ${to}`;
-    weight.set(key, (weight.get(key) ?? 0) + w);
+    let toMap = weight.get(from);
+    if (!toMap) {
+      toMap = new Map();
+      weight.set(from, toMap);
+    }
+    toMap.set(to, (toMap.get(to) ?? 0) + w);
   }
 
   // Every directory with indexed symbols is a module, even with no
@@ -204,10 +210,7 @@ export async function moduleMap(store: CodeStore, opts: ModuleMapOptions = {}): 
   const facts = await moduleFacts(store, opts, internal);
   for (const key of facts.keys()) moduleSet.add(key);
   const modules = [...moduleSet].sort();
-  const edges = [...weight.entries()].map(([k, w]) => {
-    const [from, to] = k.split(' ');
-    return { from: from!, to: to!, weight: w };
-  });
+  const edges = [...weight.entries()].flatMap(([from, tos]) => [...tos.entries()].map(([to, w]) => ({ from, to, weight: w })));
 
   return moduleMapFromEdges(modules, edges, opts, facts);
 }

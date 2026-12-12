@@ -47,6 +47,7 @@ export class ParserRegistryImpl implements ParserRegistry {
   private readonly grammarsDir: string;
   private readonly getQuerySource: QuerySource;
   private initialized = false;
+  private disposed = false;
   private readonly cache = new Map<CodeLang, LoadedLanguage>();
   /** In-flight loads: concurrent callers share one Parser/Query (wasm memory is never GC'd). */
   private readonly pending = new Map<CodeLang, Promise<LoadedLanguage>>();
@@ -85,6 +86,14 @@ export class ParserRegistryImpl implements ParserRegistry {
     const query = new Query(language, this.getQuerySource(lang));
 
     const loaded: LoadedLanguage = { lang, parser, language, query };
+    // A dispose() during the in-flight load must win: caching here would
+    // repopulate the map after it was cleared and leak the wasm parser/query
+    // (wasm memory is never GC'd).
+    if (this.disposed) {
+      query.delete();
+      parser.delete();
+      throw new Error(`ParserRegistry was disposed while loading ${lang}`);
+    }
     this.cache.set(lang, loaded);
     return loaded;
   }
@@ -94,6 +103,7 @@ export class ParserRegistryImpl implements ParserRegistry {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const { parser, query } of this.cache.values()) {
       query.delete();
       parser.delete();

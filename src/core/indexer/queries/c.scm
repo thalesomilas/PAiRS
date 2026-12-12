@@ -16,14 +16,16 @@
   (comment)? @doc
   .
   (struct_specifier
-    name: (type_identifier) @name) @def.struct
+    name: (type_identifier) @name
+    body: (field_declaration_list)) @def.struct
 )
 
 (
   (comment)? @doc
   .
   (enum_specifier
-    name: (type_identifier) @name) @def.enum
+    name: (type_identifier) @name
+    body: (enumerator_list)) @def.enum
 )
 
 (preproc_def

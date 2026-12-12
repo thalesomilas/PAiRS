@@ -121,10 +121,30 @@ function docText(def: PendingDef, lang: CodeLang): string | null {
  * signature into `"(): Foo"`, which breaks receiver-type inference's
  * regex-based type extraction from a field's stored signature; Step T2).
  */
-function buildSignature(paramsText: string | null, retText: string | null, isCallable: boolean): string | null {
+function buildSignature(paramsText: string | null, retText: string | null, isCallable: boolean, lang: CodeLang): string | null {
   if (!paramsText && !retText) return null;
   const params = paramsText ?? (isCallable ? '()' : '');
-  return retText ? `${params}${retText}` : params;
+  if (!retText) return params;
+  return `${params}${signatureReturnSeparator(lang, retText)}${retText}`;
+}
+
+/**
+ * Separator between the parameter list and the return type. TS/TSX `@ret` is a
+ * `type_annotation` whose text already starts with `:`; Rust/Go/Java capture a
+ * bare type, which without a separator mashes the two together
+ * (`(a: i32, b: i32)i32`) and leaves ambiguous text for regex consumers.
+ */
+function signatureReturnSeparator(lang: CodeLang, ret: string): string {
+  if (/^[:\-]/.test(ret)) return ''; // already carries its own separator
+  switch (lang) {
+    case 'rust':
+    case 'java':
+      return ' -> ';
+    case 'go':
+      return ' ';
+    default:
+      return '';
+  }
 }
 
 /** Strips a receiver that names no type and so can't qualify anything. */
@@ -547,7 +567,7 @@ export class ExtractorImpl implements Extractor {
           lang: loaded.lang,
           startLine: def.node.startPosition.row + 1,
           endLine: def.node.endPosition.row + 1,
-          signature: buildSignature(def.paramsText, def.retText, def.kind !== 'field'),
+          signature: buildSignature(def.paramsText, def.retText, def.kind !== 'field', loaded.lang),
           doc: docText(def, loaded.lang),
           exported: def.exported || standaloneExportedNames.has(def.name),
           parentIndex,

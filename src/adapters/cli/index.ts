@@ -17,6 +17,7 @@ import { bootstrapCli, parseGlobalFlags, runIndexCommand, runWatchCommand } from
 import { runPreToolUseHook } from './hook';
 import { setupClaude } from './setup';
 import { discoverWorkspaceRoot } from '../../platform/workspaceRoot';
+import { isInsideRoot } from '../../platform/containment';
 import { createExecutors } from '../../core/tools/executors';
 import { collectDiffHunks } from '../../platform/gitDiff';
 import { fileChurn } from '../../platform/gitChurn';
@@ -172,7 +173,15 @@ async function main(): Promise<void> {
   try {
     if (toolName !== undefined) {
       const parsed = codeToolSchemas[toolName].input.parse(toolRaw);
-      if (writeBrief) await writeBriefFile(root, await (executors.brief as () => Promise<string>)());
+      if (writeBrief) {
+        // Compute once: `brief --write` runs the brief executor either way, so
+        // print that same output instead of running the (module-map-heavy)
+        // computation a second time for stdout.
+        const prose = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed);
+        await writeBriefFile(root, prose);
+        process.stdout.write(`${prose}\n`);
+        return;
+      }
       const out = await (executors[toolName] as (input: unknown) => Promise<string>)(parsed);
       process.stdout.write(`${out}\n`);
       return;
@@ -238,6 +247,13 @@ async function main(): Promise<void> {
           break;
         }
         const absTarget = path.join(root, target);
+        // Same containment discipline as the VS Code surfaces: `pairs read`
+        // is agent-facing and must not become an arbitrary-file reader.
+        if (!isInsideRoot(root, absTarget)) {
+          process.stderr.write(`${target} is outside the workspace root (${root}).\n`);
+          process.exitCode = 1;
+          break;
+        }
         try {
           const st = await fs.stat(absTarget);
           if (st.size > MAX_READ_BYTES && startLine === undefined) {

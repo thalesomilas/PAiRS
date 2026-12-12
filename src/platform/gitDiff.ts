@@ -22,6 +22,25 @@ const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 const NEW_FILE_RE = /^\+\+\+ (?:b\/)?(.+)$/;
 
 /**
+ * Undo git's C-style quoting of a path (`"we\ird.ts"`). `core.quotepath=false`
+ * only stops quoting of non-ASCII; paths containing `"`, control characters or
+ * non-representable bytes are still quoted, and a quoted path would never
+ * match the store's path — silently dropping the file from diff_impact.
+ */
+function unquoteGitPath(p: string): string {
+  if (!p.startsWith('"') || !p.endsWith('"') || p.length < 2) return p;
+  let body = p.slice(1, -1);
+  // The a/ or b/ prefix sits inside the quotes when git quotes the whole path.
+  if (body.startsWith('b/')) body = body.slice(2);
+  const unescaped = body.replace(/\\(?:x[0-9a-fA-F]{2}|[0-7]{3}|.)/g, (m) => {
+    if (m.length === 2) return { '\\t': '\t', '\\n': '\n', '\\r': '\r', '\\f': '\f', '\\b': '\b', '\\v': '\v', '\\a': '\x07', '\\\\': '\\', '\\"': '"' }[m] ?? m[1]!;
+    if (m[1] === 'x') return String.fromCharCode(parseInt(m.slice(2), 16));
+    return String.fromCharCode(parseInt(m.slice(1), 8));
+  });
+  return unescaped;
+}
+
+/**
  * Parse unified-diff text. Exported for testing without a git repository.
  *
  * A deleted file yields `+++ /dev/null` and is skipped: its symbols are gone
@@ -44,7 +63,7 @@ export function parseUnifiedDiff(text: string): DiffHunk[] {
     }
     const f = !fromGit || inHeader ? NEW_FILE_RE.exec(line) : null;
     if (f) {
-      const p = f[1]!.trim();
+      const p = unquoteGitPath(f[1].trim());
       path = p === '/dev/null' ? null : p;
       continue;
     }

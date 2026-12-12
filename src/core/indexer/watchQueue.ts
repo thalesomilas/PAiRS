@@ -125,7 +125,10 @@ export class WatchQueue {
           }
         } catch (err) {
           try {
-            this.sink.onError?.(path, err as Error);
+            if (this.sink.onError) this.sink.onError(path, err as Error);
+            // No sink handler: the per-path failure must still surface
+            // somewhere — silent drops would defeat the queue's contract.
+            else this.report(err);
           } catch (hookErr) {
             this.report(hookErr);
           }

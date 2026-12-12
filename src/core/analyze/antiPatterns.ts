@@ -337,26 +337,39 @@ function detect(m: Model, t: AntiPatternThresholds, want: ReadonlySet<AntiPatter
       if (e.kind === 'EXTENDS') (extendsOnly.get(e.src) ?? extendsOnly.set(e.src, []).get(e.src)!).push(e.dst);
     }
     const memo = new Map<number, number[]>();
-    /** Longest ancestor chain (nearest first), cycle-safe. */
-    const chain = (id: number, seen: Set<number>): number[] => {
+    /**
+     * Longest ancestor chain (nearest first), cycle-safe. Memoized only when
+     * the walk saw the full ancestor set: a chain computed while an ancestor
+     * was excluded (on the current path — a cycle) is path-dependent and must
+     * not be cached under the node's id alone, or a later caller inherits a
+     * truncated chain.
+     */
+    const chain = (id: number, seen: Set<number>): { best: number[]; complete: boolean } => {
       const hit = memo.get(id);
-      if (hit) return hit;
+      if (hit) return { best: hit, complete: true };
       let best: number[] = [];
+      let complete = true;
       for (const p of parents.get(id) ?? []) {
-        if (seen.has(p) || p === id) continue;
+        if (p === id) continue;
+        if (seen.has(p)) {
+          complete = false;
+          continue;
+        }
         seen.add(p);
-        const c = [p, ...chain(p, seen)];
+        const sub = chain(p, seen);
         seen.delete(p);
+        const c = [p, ...sub.best];
+        if (!sub.complete) complete = false;
         if (c.length > best.length) best = c;
       }
-      memo.set(id, best);
-      return best;
+      if (complete) memo.set(id, best);
+      return { best, complete };
     };
     if (want.has('deep_inheritance')) {
       for (const id of parents.keys()) {
         const s = m.syms.get(id);
         if (!s || skip(s)) continue;
-        const c = chain(id, new Set([id]));
+        const { best: c } = chain(id, new Set([id]));
         if (c.length >= t.inheritanceDepth) {
           emit('deep_inheritance', false, s, c.length / t.inheritanceDepth, `depth ${c.length}: ${[s, ...c.map((x) => m.syms.get(x)).filter((x): x is SymbolRecord => !!x)].map((x) => x.name).join(' > ')}`);
         }
@@ -449,7 +462,7 @@ function detect(m: Model, t: AntiPatternThresholds, want: ReadonlySet<AntiPatter
     for (const comp of sccs([...nodes], adj)) {
       if (comp.length < 2 || comp.length > t.cycleMaxTypes) continue;
       const syms = comp.map((id) => m.syms.get(id)!).sort((x, y) => x.name.localeCompare(y.name, 'en'));
-      emit('type_cycle', false, syms[0]!, comp.length / 2, `${comp.length} types reference each other: ${syms.map((x) => x.name).join(' <-> ')}`);
+      emit('type_cycle', false, syms[0]!, comp.length / t.cycleMaxTypes, `${comp.length} types reference each other: ${syms.map((x) => x.name).join(' <-> ')}`);
     }
   }
 }
