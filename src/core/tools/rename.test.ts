@@ -154,4 +154,36 @@ describe('planRename', () => {
     expect(midSites.length).toBe(1);
     expect(midSites[0]!.confidence).toBe('resolved');
   });
+
+  it('rolls back written files when a later write fails', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pairs-rename-rollback-'));
+    const store = await makeStore(dir);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'out'), { recursive: true });
+
+    const coreLines = Array.from({ length: 9 }, () => '').concat('fn core() {}');
+    fs.writeFileSync(path.join(dir, 'src/core.rs'), coreLines.join('\n') + '\n');
+    const midLines = Array.from({ length: 4 }, () => '').concat('    core();').concat(Array.from({ length: 5 }, () => ''));
+    fs.writeFileSync(path.join(dir, 'out/mid.rs'), midLines.join('\n') + '\n');
+
+    await store.applyExtraction(ext('src/core.rs', [sym('core', 'core')]));
+    await store.applyExtraction(ext('out/mid.rs', [sym('mid', 'mid')], [fromFn('core', null)]));
+
+    const beforeCore = fs.readFileSync(path.join(dir, 'src/core.rs'), 'utf8');
+
+    const seed = (await store.lookup('core')) as Array<{ id: number }>;
+    const seedSym = await store.get(seed[0]!.id);
+    const plan = await planRename(store, dir, seedSym!, 'core_v2');
+    expect('message' in plan).toBe(false);
+    if ('message' in plan) return;
+
+    // Make the second write fail: its directory vanishes after planning.
+    fs.rmSync(path.join(dir, 'out'), { recursive: true });
+
+    expect(() => applyPlan(plan)).toThrow(/Rename aborted/);
+    // The first file was already written, and must have been restored.
+    expect(fs.readFileSync(path.join(dir, 'src/core.rs'), 'utf8')).toBe(beforeCore);
+    // No temp files left behind in the directory that was still writable.
+    expect(fs.readdirSync(path.join(dir, 'src')).filter((f) => f.includes('.pairs-tmp-'))).toEqual([]);
+  });
 });

@@ -118,7 +118,7 @@ A multi-root workspace gets one independent index per folder.
 
 ![PAiRS walkthrough: Find Symbol, hover insight, Relations call tree, Module Map, action menu, re-index, and the Testing view](assets/demo.gif)
 
-The GIF walks the features on a small demo project (`src/catalog`, `src/cart`, `src/checkout`, `src/app`): Find Symbol, hover insight, the Relations call tree, the Module Map, the action menu, re-indexing, and the extension's test suite in VS Code's Testing view (490 tests passing).
+The GIF walks the features on a small demo project (`src/catalog`, `src/cart`, `src/checkout`, `src/app`): Find Symbol, hover insight, the Relations call tree, the Module Map, the action menu, re-indexing, and the extension's test suite in VS Code's Testing view.
 
 ### Commands (Command Palette → `Ctrl+Shift+P` / `Cmd+Shift+P`)
 
@@ -194,7 +194,7 @@ pairs <command> [args]
 |---|---|---|
 | `index` | `pairs index [--rebuild]` | Full index (or full rebuild with `--rebuild`, dropping the store first). Prints a JSON report. |
 | `stats` | `pairs stats [--json]` | Index size and resolution quality (files, symbols, edges, fuzzy rate): two lines of prose, or JSON with `--json`. |
-| `find` (via `query`) | `pairs query '<sql>'` | Raw read-only SQL against the graph schema (`File`, `Symbol`, `Edge`, `PendingRef`) for anything not covered by a dedicated command. |
+| `query` | `pairs query '<sql>'` | Raw read-only SQL against the graph schema (`File`, `Symbol`, `Edge`, `PendingRef`) for anything not covered by a dedicated command. |
 | `watch` | `pairs watch` | Indexes once, then watches the workspace and incrementally re-indexes on save. `Ctrl-C` to stop. |
 | `files` | `pairs files [pattern] [--paths] [--json]` | Lists/searches indexed non-source filenames (a glob like `*.txt` or `Pic*.svg`). `--paths` also matches against full paths. |
 | `read` | `pairs read <path> [startLine] [endLine]` | Prints a file, or a 1-indexed inclusive line range. Out-of-range values clamp rather than error. |

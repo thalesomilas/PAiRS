@@ -13,8 +13,8 @@ moat, rather than competing on breadth.
 | Area | Graphify | PAiRS | Priority |
 |---|---|---|---|
 | MCP server | yes | **dropped** (2.0: CLI + skill + Copilot tools instead) | — |
-| Always-on agent hook | PreToolUse nudge | **none** | P0 |
-| Session orientation | GRAPH_REPORT.md | module_map only | P0 |
+| Always-on agent hook | PreToolUse nudge | **shipped** (`pairs hook pretooluse`, `pairs setup claude`) | done |
+| Session orientation | GRAPH_REPORT.md | **shipped** (`pairs brief`; `--write` saves `.pairs/BRIEF.md`) | done |
 | Edge precision (self-index) | n/a | 25% fuzzy | P0 |
 | Safe writes (rename) | no | **yes** | moat |
 | Diff blast radius | PR impact | **impact --changes** | moat |
@@ -34,27 +34,15 @@ moat, rather than competing on breadth.
 - T3 `brief` orientation tool + Claude Code PreToolUse hook (`pairs hook`,
   `pairs setup claude`) that *answers* identifier greps from the graph.
 
-**Sprint 1 status (2026-09-29): code done, QA + merge pending.** Branches
-(worktrees under `.claude/worktrees/agent-<id>/`, not pushed):
-- T1 `worktree-agent-a4d50fba1669e65ed` @ cc9f8a8: architect-accepted.
-- T2 `worktree-agent-adf538bb51d0989c4` @ 17f58c5: accepted, target missed
-  (fuzzy 0.242 → 0.221). Remaining fuzzy mostly bare calls to local
-  `let` closures (`extract`, 210 edges): add a local-binding shadowing rule
-  (→ Sprint 2 T2b). unresolvedRatio 0.6338 (ratchet updated).
-- T3 `worktree-agent-ad55f6a85b2ee7829` @ c9752fd: architect-accepted.
-
-Next session:
-1. Haiku QA on all 3 branches: typecheck/lint/test/build, plus
-   `stats` on T2, `brief`, `hook pretooluse`
-   (valid + malformed stdin), `setup claude` idempotence.
-2. Merge T1 → T3 → T2 into main. Expect conflicts in cli/index.ts
-   (hook/setup/brief) and precision.test.ts (take T2's constants, then
-   re-measure). Re-run full tests.
-3. Housekeeping: pin new deps (lockfile is gitignored); untrack `.pairs/index.db-wal`; gitignore
-   `.claude/worktrees`; fix CLAUDE.md refs to scripts that don't exist; stop
-   indexing nested local functions as symbols; interface-method rename
-   should reach implementers.
-4. Commit this ROADMAP; update README/CLAUDE.md for brief/hook/setup.
+**Sprint 1 status: done.** All three branches merged to main (T2 landed with
+fuzzy 0.242 → 0.221 against the < 0.12 target; remaining fuzzy is mostly bare
+calls to local `let` closures — carried into Sprint 2 T2b). unresolvedRatio
+0.6338 (ratchet updated). The housekeeping list below was completed except
+where noted:
+- ~~pin new deps~~ (package-lock.json is tracked; CI installs with `npm ci`);
+  untrack `.pairs/index.db-wal`; gitignore `.claude/worktrees`; fix CLAUDE.md
+  refs to scripts that don't exist; stop indexing nested local functions as
+  symbols; interface-method rename should reach implementers (still open).
 
 **Sprint 2 — Proof + breadth**
 - T2b: local-binding shadowing in the resolver (target fuzzy < 0.12).

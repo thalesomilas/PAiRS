@@ -96,6 +96,8 @@ export interface RenamePlan {
   sites: Site[];
   /** absolute file path -> new full content. */
   rewritten: Map<string, string>;
+  /** absolute file path -> content as first read, for applyPlan's rollback. */
+  originals: Map<string, string>;
   /** Same-named symbols in OTHER files — legal, but worth reporting. */
   collisionsElsewhere: SymbolRecord[];
 }
@@ -110,6 +112,7 @@ async function rewriteImports(
   seed: SymbolRecord,
   newName: string,
   rewritten: Map<string, string>,
+  originals: Map<string, string>,
   sites: Site[]
 ): Promise<RenamePlanError | null> {
   if (seed.parentId !== null && (await store.get(seed.parentId))?.kind !== 'module') return null;
@@ -123,6 +126,7 @@ async function rewriteImports(
       if (text === undefined) {
         try {
           text = fs.readFileSync(abs, 'utf8');
+          originals.set(abs, text);
         } catch {
           return { message: `Cannot read ${file} (it imports from ${target}).` };
         }
@@ -201,6 +205,7 @@ export async function planRename(
 
   const re = wordBoundaryRegex(seed.name);
   const rewritten = new Map<string, string>();
+  const originals = new Map<string, string>();
 
   for (const [file, fileSites] of byFile) {
     const abs = path.join(root, file);
@@ -210,6 +215,7 @@ export async function planRename(
     } catch {
       return { message: `Cannot read ${file} (reference site at line ${fileSites[0]!.line}).` };
     }
+    originals.set(abs, text);
     const lines = text.split('\n');
     for (const s of fileSites) {
       const idx = s.line - 1;
@@ -230,13 +236,55 @@ export async function planRename(
     rewritten.set(abs, lines.join('\n'));
   }
 
-  const importError = await rewriteImports(store, root, seed, newName, rewritten, sites);
+  const importError = await rewriteImports(store, root, seed, newName, rewritten, originals, sites);
   if (importError) return importError;
 
-  return { seed, sites, rewritten, collisionsElsewhere: collisions.elsewhere };
+  return { seed, sites, rewritten, originals, collisionsElsewhere: collisions.elsewhere };
 }
 
+let tempSeq = 0;
+
+/**
+ * Writes every planned file, replacing each content atomically (temp file in
+ * the same directory, then rename over the target — a crash mid-write cannot
+ * truncate a source file), and honours G2 across files: if any write fails,
+ * every file already written is restored from its original content, so a
+ * rename either fully applies or leaves the workspace as it was. Rollback is
+ * best-effort; if even a restore fails the error names the files to check.
+ */
 export function applyPlan(plan: RenamePlan): string[] {
-  for (const [abs, content] of plan.rewritten) fs.writeFileSync(abs, content, 'utf8');
-  return [...plan.rewritten.keys()];
+  const written: string[] = [];
+  for (const [abs, content] of plan.rewritten) {
+    const tmp = `${abs}.pairs-tmp-${process.pid}-${tempSeq++}`;
+    try {
+      fs.writeFileSync(tmp, content, 'utf8');
+      fs.renameSync(tmp, abs);
+      written.push(abs);
+    } catch (err) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* nothing more to clean up */
+      }
+      const restored: string[] = [];
+      const unrestored: string[] = [];
+      for (const done of written) {
+        const original = plan.originals.get(done);
+        if (original === undefined) continue;
+        try {
+          fs.writeFileSync(done, original, 'utf8');
+          restored.push(done);
+        } catch {
+          unrestored.push(done);
+        }
+      }
+      const rollbackNote =
+        restored.length > 0
+          ? ` Restored ${restored.length} file(s) to their original content.`
+          : '';
+      const checkNote = unrestored.length > 0 ? ` Could not restore: ${unrestored.join(', ')}. Revert via your VCS.` : '';
+      throw new Error(`Rename aborted: writing ${abs} failed (${(err as Error).message}).${rollbackNote}${checkNote}`);
+    }
+  }
+  return written;
 }

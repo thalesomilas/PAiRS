@@ -5,6 +5,7 @@
  * store is real (indexed from a fixture through the actual pipeline).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { indexProject } from '../../test/indexProject';
 import type { SqliteCodeStore } from '../../store/graph/sqliteCodeStore';
@@ -102,7 +103,7 @@ describe('PAiRS: Find Symbol', () => {
     await findSymbol(ws);
 
     expect(vscode.workspace.openTextDocument).toHaveBeenCalledWith(
-      expect.objectContaining({ fsPath: `${root}/src/pricing.ts` })
+      expect.objectContaining({ fsPath: path.join(root, 'src', 'pricing.ts') })
     );
     // `lineTotal` is declared on line 12 (1-based) → selection is 0-based line 11.
     expect(editor.selection).toMatchObject({ startLine: 11, startChar: 0 });

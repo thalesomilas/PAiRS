@@ -17,7 +17,6 @@ Quick guide to all configuration files in PAiRS.
 | `package-lock.json` | Locked dependencies | tracked; CI installs with `npm ci` | Regenerate with `npm install --package-lock-only` |
 | `.github/workflows/` | CI + release | `pairs-ci.yml` (typecheck, lint, test, build, package), `pairs-release.yml` (tag `pairs-v*`) | Repo root |
 | `.pairs/index.db` | SQLite code index | (auto-generated) | Safe to gitignore |
-| `src/test/fixtures/*/` | Test projects | (mini codebases) | For integration tests |
 
 ---
 
@@ -34,7 +33,7 @@ Quick guide to all configuration files in PAiRS.
 - **Violations**: Linter catches and fails build
 
 ### Tool Registration (Language Model Tools)
-- **`src/adapters/vscode/package.json`**: Under `contributes.lm-tools`
+- **`package.json`** (repo root): `contributes.languageModelTools`, regenerated from `codeToolSchemas` by `npm run sync-lm-tools`
 - **Auto-discovery**: Extension reads `codeToolSchemas` and registers all tools
 - **Format**: Each tool must have Zod schema in `src/core/tools/tools.ts`
 

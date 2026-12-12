@@ -20,7 +20,10 @@ const authored = path.join(repoRoot, '.claude', 'skills', 'pairs', 'SKILL.md');
 
 describe('claude skill content', () => {
   it('matches .claude/skills/pairs/SKILL.md byte for byte', () => {
-    expect(SKILL_MD).toBe(fs.readFileSync(authored, 'utf8'));
+    // Compare with line endings normalized: a CRLF checkout (core.autocrlf)
+    // must not fail a content test, and SKILL_MD is always written with LF.
+    const onDisk = fs.readFileSync(authored, 'utf8').replace(/\r\n/g, '\n');
+    expect(SKILL_MD).toBe(onDisk);
   });
 
   it('documents the tool surface the extension actually registers', () => {

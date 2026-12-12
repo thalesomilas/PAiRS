@@ -6,11 +6,14 @@ Guide to test data, golden values, fixtures, and reference data in PAiRS.
 
 ## Test Fixtures
 
+There is no checked-in fixture tree. Test data is built in code:
+
 | File | Purpose | Format | Usage |
 |------|---------|--------|-------|
-| `src/test/fixtures/*/` | Mini codebases | TS, Python, Rust, etc. | Parser unit tests |
-| `src/test/fixtures/*/expected_symbols.json` | Expected symbol extraction | JSON | Comparison tests |
-| `src/test/fixtures/*/expected_edges.json` | Expected relationship edges | JSON | Dependency extraction tests |
+| `src/test/indexProject.ts` | Helper that indexes a fixture written into a temp dir through the real pipeline | TS module | Shared by command/tool tests |
+| `src/test/*.test.ts` | Inline fixtures (source strings written to temp dirs, then indexed) | TS modules | Parser, store and tool tests |
+| `scripts/demo/project.js` | The demo shop filmed in the README GIFs | TS module | `npm run record-demo` |
+| `test/vscode/` | Integration projects that run inside VS Code | TS | `npm run test:vscode` |
 
 ---
 
@@ -25,11 +28,7 @@ Guide to test data, golden values, fixtures, and reference data in PAiRS.
 
 ## Golden Values
 
-**Symbol Extraction Accuracy:**
-- **Function definitions**: 99%+ accuracy (caught by tree-sitter)
-- **Class definitions**: 99%+ accuracy
-- **Import statements**: 98%+ (some edge cases with dynamic imports)
-- **Type hierarchies**: 95%+ (inheritance, interfaces)
+Accuracy targets are enforced by the test suite rather than fixed percentages here: the precision and self-index tests (`src/test/precision.test.ts`, `src/test/selfIndex.test.ts`, `src/test/polyglot.test.ts`) pin the extraction quality per language and fail the build on regressions.
 
 **Confidence Levels:**
 - **Resolved** (AST-verified): Safe for automated refactoring
@@ -46,55 +45,24 @@ Guide to test data, golden values, fixtures, and reference data in PAiRS.
 
 ---
 
-## How to Use Test Fixtures
+## How to Add Test Fixtures
 
-### Run Integration Tests
+Fixtures are written in code, not checked in as files. To add one:
+
 ```bash
-npm test -- src/test/indexProject.test.ts
-
-# Uses fixtures/* to verify:
-# - Parsing accuracy
-# - Symbol extraction
-# - Edge detection
-# - Query correctness
-```
-
-### Add New Language Fixture
-```bash
-# 1. Create fixture directory
-mkdir src/test/fixtures/go_project
-
-# 2. Add sample Go files
-# 3. Create expected_symbols.json
-cat > expected_symbols.json <<EOF
-[
-  { "name": "HelloWorld", "kind": "function", "file": "main.go", "line": 5 },
-  { "name": "greeting", "kind": "variable", "file": "main.go", "line": 8 }
-]
-EOF
-
-# 4. Create expected_edges.json
-cat > expected_edges.json <<EOF
-[
-  { "from": "main", "to": "HelloWorld", "kind": "CALLS", "file": "main.go", "line": 12 }
-]
-EOF
-
-# 5. Run test
-npm test -- src/test/fixtures/go_project/
+# 1. Write the sample source into a temp dir in the test itself
+# 2. Index it through the real pipeline with the shared helper
+#    (see src/test/indexProject.ts and its callers, e.g.
+#    src/adapters/vscode/extension.commands.test.ts)
+# 3. Assert against the store (symbols, edges, confidence labels) —
+#    there is no expected_*.json layer; the assertions live in the test.
 ```
 
 ### Test Rename Safety
-```typescript
-// Uses resolved/fuzzy confidence labels
-const renameResult = await renameSymbol('OldName', 'NewName', {
-  includeFuzzy: false  // Default: only safe (resolved) edges
-});
-
-// Verify: All renamed sites are correct
-expect(renameResult.safeRenames).toBeGreaterThan(0);
-expect(renameResult.unsafeSkipped).toBe(0);
-```
+Rename safety is pinned by `src/core/tools/rename.test.ts`: a rename refuses
+fuzzy sites unless `includeFuzzy` is set, treats a line reached by both a
+fuzzy and a resolved edge as resolved, and aborts without writing when any
+site can't be matched.
 
 ---
 

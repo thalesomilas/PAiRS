@@ -89,13 +89,13 @@ function fakeParsers(): ParserRegistry {
 
 function fakeExtractor(): Extractor {
   return {
-    extract(_loaded, path, _source, stat): FileExtraction {
+    extract(_loaded, path, source, stat): FileExtraction {
       return {
         path,
         lang: 'rust',
         mtimeMs: stat.mtimeMs,
         size: stat.size,
-        hash: `hash-${path}-${stat.mtimeMs}`,
+        hash: `hash-${path}-${source}`,
         crate: null,
         parseError: false,
         symbols: [{ name: 'f', qualified: 'f', kind: 'function', lang: 'rust', startLine: 1, endLine: 1, signature: null, doc: null, exported: true, parentIndex: null }],
@@ -181,5 +181,25 @@ describe('IndexerImpl.indexFile', () => {
     expect(store.applied).toEqual(['a.rs']);
     expect(store.resolveCalls).toBe(1);
     expect(result.declared.length).toBe(1);
+  });
+
+  it('re-indexes changed content saved with the same mtime and size', async () => {
+    const previous = 'fn a() {}';
+    const store = fakeStore([{
+      id: 1,
+      path: 'a.rs',
+      lang: 'rust',
+      mtimeMs: 1,
+      size: previous.length,
+      hash: `hash-a.rs-${previous}`,
+      indexedAt: 1,
+      crate: null,
+      parseError: false,
+    }]);
+    const { indexer } = makeIndexer({ store }, { 'a.rs': 'fn b() {}' });
+
+    await indexer.indexFile('a.rs');
+
+    expect(store.applied).toEqual(['a.rs']);
   });
 });

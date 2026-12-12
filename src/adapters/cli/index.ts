@@ -274,7 +274,14 @@ async function main(): Promise<void> {
         // pairs files [pattern] [--paths] [--json] — list/search indexed non-source filenames.
         // pattern is a filename glob (*.txt, Pic*.svg); --paths also matches full paths.
         const withPaths = rest.includes('--paths');
-        const pattern = rest.find((a) => a !== '--paths');
+        const positional = rest.filter((a) => !a.startsWith('--'));
+        const unknownFlags = rest.filter((a) => a.startsWith('--') && a !== '--paths');
+        if (positional.length > 1 || unknownFlags.length > 0) {
+          process.stderr.write(`Unknown argument(s) for 'files': ${[...positional.slice(1), ...unknownFlags].join(' ')}\nExpected: pairs files [pattern] [--paths] [--json]\n`);
+          process.exitCode = 1;
+          break;
+        }
+        const pattern = positional[0];
         const files = await store.findNamedFiles(pattern, { withPaths });
         if (wantJson) {
           process.stdout.write(`${stringify({ pattern: pattern ?? null, files: files.map((f) => f.path) })}\n`);

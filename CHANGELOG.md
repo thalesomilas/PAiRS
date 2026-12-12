@@ -1,6 +1,29 @@
 # Changelog
 
-## 2.0.0 (unreleased) — breaking
+## Unreleased
+
+- `rename_symbol` replaces files atomically and rolls back earlier writes if a later write fails.
+- Incremental saves re-read file content, avoiding skipped edits when mtime and size happen to match.
+- `pairs files` reports unknown flags and extra positional arguments instead of silently ignoring them.
+- Module Map refreshes from the current index in place, keeping the existing diagram panel open.
+
+## 1.2.1
+
+- Packaging release; no user-facing changes beyond 1.2.0.
+
+## 1.2.0
+
+- Live Changes says what each edit did from the code itself (not just the graph delta), and caller warnings have fewer false positives.
+
+## 1.1.2
+
+- Live Changes is off by default; *PAiRS: Enable Live Changes* / *PAiRS: Disable Live Changes* turn it on or off.
+
+## 1.1.1
+
+- Live View diagram: mouse-wheel zoom and drag-to-pan.
+
+## 1.1.0 — breaking (tool surface)
 
 Smaller tool surface: Copilot gets 9 tools instead of 17, and their descriptions + schemas shrink from about 13.1k to 5.8k characters (~3.3k → ~1.5k tokens per request).
 
@@ -29,6 +52,16 @@ Smaller tool surface: Copilot gets 9 tools instead of 17, and their descriptions
 
 - `pairs mcp`, `dist/mcp-server.js` and the `@modelcontextprotocol/sdk` / `zod-to-json-schema` dev dependencies. Claude Code uses the `pairs` skill; Copilot the Language Model Tools.
 
+### Also in 1.1.0
+
+- Static test coverage report: per-function confidence (`pairs coverage`, *PAiRS: Test Coverage Report*).
+- Live View: draggable splitter between the change list and the diagram.
+- Dead code removal: dead helpers, factory, types, imports, params (no user-facing change).
+
+## 1.0.0
+
+- First stable release: Live Changes, the module map with risk/churn/tests/anti-pattern overlays (`pairs analyze --kind risk`), design patterns and anti-patterns, safe atomic rename, and one graph served to Copilot tools, the Claude Code skill and the `pairs` CLI.
+
 ## 0.29.0
 
 ### Agent integration
@@ -54,7 +87,6 @@ Smaller tool surface: Copilot gets 9 tools instead of 17, and their descriptions
 - **Live Changes:** saves play as an animated, plain-language account of what changed in the code's structure (*PAiRS: Open Live Changes*), and are listed in the PAiRS panel. Recording to `.pairs/recordings/` with later replay is opt-in (`pairs.liveView.record`, off by default). Uses no model tokens.
 - Caller and subtype counts above declarations (`pairs.codeLens.enabled`).
 - *PAiRS: Export Diagram*: class diagram, call graph or module map as Mermaid.
-- Module Map refreshes from the current index in place, keeping the existing diagram panel open.
 - `class_diagram` tool and `pairs class_diagram` command.
 - Integration tests that run inside VS Code (`npm run test:vscode`), and a Live Changes GIF in the README (`npm run record-demo`).
 

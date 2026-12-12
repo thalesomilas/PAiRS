@@ -82,7 +82,7 @@ export class IndexerImpl implements Indexer {
         const path = diskPaths[cursor++];
         if (path === undefined) return;
         try {
-          const result = await this.indexOneFile(path, { skipResolve: true });
+          const result = await this.indexOneFile(path, { skipResolve: true, trustStat: true });
           errors.push(...result.parseErrors);
         } catch (err) {
           failure ??= { err };
@@ -128,7 +128,7 @@ export class IndexerImpl implements Indexer {
   }
 
   async indexFile(path: string): Promise<FileIndexResult> {
-    return this.serialize(() => this.indexOneFile(path, { skipResolve: false }));
+    return this.serialize(() => this.indexOneFile(path, { skipResolve: false, trustStat: false }));
   }
 
   async removeFile(path: string): Promise<void> {
@@ -150,7 +150,7 @@ export class IndexerImpl implements Indexer {
     return this.deps.store.stats();
   }
 
-  private async indexOneFile(path: string, opts: { skipResolve: boolean }): Promise<FileIndexResult> {
+  private async indexOneFile(path: string, opts: { skipResolve: boolean; trustStat: boolean }): Promise<FileIndexResult> {
     const start = Date.now();
     const lang = langForPath(path);
     if (!lang) {
@@ -189,6 +189,13 @@ export class IndexerImpl implements Indexer {
     // Stat first: an unchanged file costs one stat, not a full read. Without
     // `statFile` the read below supplies mtime/size and the same check runs
     // after it (behaviour identical, just slower).
+    //
+    // The mtime+size skip is only trusted for bulk runs (fullIndex): a write
+    // that lands in the same mtime tick as the previous one with the same size
+    // (fast successive saves, a formatter, coarse-mtime filesystems such as
+    // HFS+'s 1s resolution) would be silently dropped here. Change events
+    // (indexFile) therefore always read the file and decide on the content
+    // hash below — a changed file costs one read it would pay anyway.
     if (this.deps.statFile) {
       let st: { mtimeMs: number; size: number };
       try {
@@ -198,7 +205,7 @@ export class IndexerImpl implements Indexer {
         return failed(err);
       }
       if (st.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
-      if (prior && prior.mtimeMs === st.mtimeMs && prior.size === st.size) return skipped();
+      if (opts.trustStat && prior && prior.mtimeMs === st.mtimeMs && prior.size === st.size) return skipped();
     }
 
     let file: { source: string; mtimeMs: number; size: number };
@@ -209,7 +216,7 @@ export class IndexerImpl implements Indexer {
       return failed(err);
     }
     if (file.size > DEFAULT_MAX_FILE_SIZE_BYTES) return tooLarge();
-    if (prior && prior.mtimeMs === file.mtimeMs && prior.size === file.size) return skipped();
+    if (opts.trustStat && prior && prior.mtimeMs === file.mtimeMs && prior.size === file.size) return skipped();
 
     // Hash before parse: mtime moved but content did not (git checkout, a
     // worktree seeded from another index, `touch`) — record the new stat so the

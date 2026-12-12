@@ -52,7 +52,7 @@ CI lives in `.github/workflows/` at the repo root.
 alias build='npm run build'
 alias test='npm run test'
 alias typecheck='npm run typecheck'
-alias lint='./scripts/lint.sh'
+alias lint='npm run lint'
 alias package='npm run package'
 ```
 
