@@ -399,6 +399,16 @@ const SCRIPT = String.raw`
     if (vscode) vscode.postMessage({ type: 'reveal', module: mod });
   }
 
+  var refresh = document.getElementById('refresh');
+  refresh.addEventListener('click', function () {
+    if (!vscode || refresh.disabled) return;
+    refresh.disabled = true;
+    vscode.postMessage({ type: 'refresh' });
+  });
+  window.addEventListener('message', function (event) {
+    if (event.data && event.data.type === 'refreshFailed') refresh.disabled = false;
+  });
+
   slider.addEventListener('input', apply);
   search.addEventListener('input', apply);
   show.addEventListener('change', apply);
@@ -603,6 +613,7 @@ export function moduleMapHtml(map: ModuleMap, nonce?: string, atlasData?: Atlas)
     <button id="zoomOut" title="zoom out">−</button>
     <button id="zoomIn" title="zoom in">+</button>
     <button id="reset">reset view</button>
+    <button id="refresh" title="Refresh the map from the current index" aria-label="Refresh module map">refresh</button>
     <span class="legend">
       <span><i style="border-color: var(--vscode-charts-blue, #4fc1ff)"></i>in-subsystem</span>
       <span><i style="border-color: var(--vscode-charts-red, #f48771)"></i>drift</span>

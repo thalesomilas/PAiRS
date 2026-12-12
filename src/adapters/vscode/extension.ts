@@ -517,28 +517,52 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // amber. Self-contained HTML, inline script only (CSP forbids remote
       // scripts) — the script filters/focuses/pans the view and asks the
       // extension to reveal a module (Enter or double-click on a node), it
-      // never mutates the graph.
-      const map = await moduleMap(ws.store);
-      // Project-map overlay (risk, churn, tests); a failure only loses the overlay.
-      const overlay = await atlas(ws.store, {
-        churn: async () => (vscode.workspace.isTrusted ? fileChurn(ws.root) : new Map()),
-        antiPatternsByModule: antiPatternsPerModule(ws.store),
-        limit: Number.MAX_SAFE_INTEGER,
-      }).catch(() => undefined);
+      // or refresh); it never mutates the graph.
+      const renderMap = async () => {
+        const map = await moduleMap(ws.store);
+        // Project-map overlay (risk, churn, tests); a failure only loses the overlay.
+        const overlay = await atlas(ws.store, {
+          churn: async () => (vscode.workspace.isTrusted ? fileChurn(ws.root) : new Map()),
+          antiPatternsByModule: antiPatternsPerModule(ws.store),
+          limit: Number.MAX_SAFE_INTEGER,
+        }).catch(() => undefined);
+        return moduleMapHtml(map, undefined, overlay);
+      };
+      const html = await renderMap();
       const existing = moduleMapPanels.get(ws.name);
       if (existing) {
-        existing.webview.html = moduleMapHtml(map, undefined, overlay);
+        existing.webview.html = html;
         existing.reveal();
         return;
       }
       const panel = vscode.window.createWebviewPanel('pairsModuleMap', `PAiRS Module Map — ${ws.name}`, vscode.ViewColumn.Active, { enableScripts: true });
       moduleMapPanels.set(ws.name, panel);
+      let disposed = false;
       panel.onDidDispose(() => {
+        disposed = true;
         if (moduleMapPanels.get(ws.name) === panel) moduleMapPanels.delete(ws.name);
       });
-      panel.webview.html = moduleMapHtml(map, undefined, overlay);
-      panel.webview.onDidReceiveMessage(async (msg: { type?: string; module?: string }) => {
-        if (msg?.type !== 'reveal' || !msg.module) return;
+      panel.webview.html = html;
+      let refreshing = false;
+      panel.webview.onDidReceiveMessage(async (msg: { type?: string; module?: unknown }) => {
+        if (msg?.type === 'refresh') {
+          if (refreshing || disposed) return;
+          refreshing = true;
+          try {
+            const freshHtml = await renderMap();
+            if (!disposed) panel.webview.html = freshHtml;
+          } catch (err) {
+            if (!disposed) {
+              void panel.webview.postMessage({ type: 'refreshFailed' });
+              const reason = err instanceof Error ? err.message : String(err);
+              void vscode.window.showWarningMessage(`PAiRS: Module Map refresh failed: ${reason}`);
+            }
+          } finally {
+            refreshing = false;
+          }
+          return;
+        }
+        if (msg?.type !== 'reveal' || typeof msg.module !== 'string' || !msg.module) return;
         const abs = path.resolve(ws.root, msg.module);
         const relToRoot = path.relative(ws.root, abs);
         if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) return; // never reveal outside the workspace

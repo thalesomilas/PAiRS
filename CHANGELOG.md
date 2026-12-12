@@ -54,6 +54,7 @@ Smaller tool surface: Copilot gets 9 tools instead of 17, and their descriptions
 - **Live Changes:** saves play as an animated, plain-language account of what changed in the code's structure (*PAiRS: Open Live Changes*), and are listed in the PAiRS panel. Recording to `.pairs/recordings/` with later replay is opt-in (`pairs.liveView.record`, off by default). Uses no model tokens.
 - Caller and subtype counts above declarations (`pairs.codeLens.enabled`).
 - *PAiRS: Export Diagram*: class diagram, call graph or module map as Mermaid.
+- Module Map refreshes from the current index in place, keeping the existing diagram panel open.
 - `class_diagram` tool and `pairs class_diagram` command.
 - Integration tests that run inside VS Code (`npm run test:vscode`), and a Live Changes GIF in the README (`npm run record-demo`).
 

@@ -71,6 +71,13 @@ describe('moduleMapHtml', () => {
     expect(html).toContain('instability');
   });
 
+  it('offers a refresh action and re-enables it if refreshing fails', () => {
+    const html = moduleMapHtml(mapOf(['a'], []));
+    expect(html).toContain('id="refresh"');
+    expect(html).toContain("type: 'refresh'");
+    expect(html).toContain("event.data.type === 'refreshFailed'");
+  });
+
   it('emits a syntactically valid inline script', () => {
     // The webview fails silently on a script syntax error — the map renders
     // and simply stops responding to every control. Compile it here (Function
