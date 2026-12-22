@@ -127,9 +127,15 @@ interface FieldInfo {
   int?: boolean;
 }
 
+/** Zod 4 schema: `_def` is the definition (`type` names the kind, e.g. 'object', 'number'). */
 interface ZodLike {
   description?: string;
-  _def: Record<string, unknown> & { typeName?: string };
+  _def: Record<string, unknown> & { type?: string };
+}
+
+/** A zod 4 number check (`.min()`, `.max()`, `.int()`) as stored in `_zod.def`. */
+interface ZodNumberCheck {
+  _zod: { def: { check: string; value?: number | bigint; format?: string } };
 }
 
 /** Peels Default/Optional/Nullable/Effects wrappers; collects description, default, optionality. */
@@ -147,16 +153,17 @@ function unwrap(schema: ZodLike): {
   let optional = false;
   for (;;) {
     if (description === undefined && cur.description) description = cur.description;
-    const t = cur._def.typeName;
-    if (t === 'ZodDefault') {
+    const t = cur._def.type;
+    if (t === 'default') {
       hasDefault = true;
-      defaultValue = (cur._def.defaultValue as () => unknown)();
+      defaultValue = cur._def.defaultValue;
       cur = cur._def.innerType as ZodLike;
-    } else if (t === 'ZodOptional' || t === 'ZodNullable') {
+    } else if (t === 'optional' || t === 'nullable') {
       optional = true;
       cur = cur._def.innerType as ZodLike;
-    } else if (t === 'ZodEffects') {
-      cur = cur._def.schema as ZodLike;
+    } else if (t === 'pipe') {
+      // transform / preprocess: the input side is what callers type.
+      cur = cur._def.in as ZodLike;
     } else {
       return { base: cur, ...(description !== undefined ? { description } : {}), hasDefault, defaultValue, optional };
     }
@@ -164,22 +171,23 @@ function unwrap(schema: ZodLike): {
 }
 
 function describeScalar(base: ZodLike, info: Partial<FieldInfo>): void {
-  switch (base._def.typeName) {
-    case 'ZodNumber': {
+  switch (base._def.type) {
+    case 'number': {
       info.type = 'number';
-      for (const c of (base._def.checks as { kind: string; value?: number }[]) ?? []) {
-        if (c.kind === 'min') info.min = c.value;
-        else if (c.kind === 'max') info.max = c.value;
-        else if (c.kind === 'int') info.int = true;
+      for (const c of (base._def.checks as ZodNumberCheck[]) ?? []) {
+        const d = c._zod.def;
+        if (d.check === 'greater_than') info.min = Number(d.value);
+        else if (d.check === 'less_than') info.max = Number(d.value);
+        else if (d.check === 'number_format' && d.format === 'safeint') info.int = true;
       }
       break;
     }
-    case 'ZodBoolean':
+    case 'boolean':
       info.type = 'boolean';
       break;
-    case 'ZodEnum':
+    case 'enum':
       info.type = 'enum';
-      info.enumValues = [...(base._def.values as string[])];
+      info.enumValues = Object.values(base._def.entries as Record<string, string>);
       break;
     default:
       info.type = 'string';
@@ -199,9 +207,9 @@ export function toolFields(tool: CodeToolName): FieldInfo[] {
     const info: Partial<FieldInfo> = { name, array: false, hasDefault: u.hasDefault, optional: u.optional || u.hasDefault };
     if (u.description !== undefined) info.description = u.description;
     if (u.hasDefault) info.defaultValue = u.defaultValue;
-    if (u.base._def.typeName === 'ZodArray') {
+    if (u.base._def.type === 'array') {
       info.array = true;
-      describeScalar(unwrap(u.base._def.type as ZodLike).base, info);
+      describeScalar(unwrap(u.base._def.element as ZodLike).base, info);
     } else {
       describeScalar(u.base, info);
     }
@@ -382,16 +390,17 @@ export function parseToolArgs(command: string, inputArgv: readonly string[]): Pa
 
   for (const [k, v] of Object.entries(alias?.defaults ?? {})) if (!(k in raw)) raw[k] = v;
 
-  const parsed = codeToolSchemas[tool].input.safeParse(raw);
+  // reportInput: zod 4 only puts the offending value on an issue when asked to.
+  const parsed = codeToolSchemas[tool].input.safeParse(raw, { reportInput: true });
   if (!parsed.success) {
     const msgs = parsed.error.issues.map((is) => {
       const p = is.path.join('.') || 'input';
-      if (is.code === 'invalid_type' && (is as { received?: string }).received === 'undefined') return `${p} is required`;
-      if (is.code === 'invalid_enum_value') {
-        return `${p} must be one of ${(is.options as unknown[]).join(', ')} (got "${String(is.received)}")`;
+      if (is.code === 'invalid_type' && is.input === undefined) return `${p} is required`;
+      if (is.code === 'invalid_value') {
+        return `${p} must be one of ${(is.values as unknown[]).join(', ')} (got "${String(is.input)}")`;
       }
       if (is.code === 'too_small') {
-        return is.type === 'string' ? `${p} must not be empty` : `${p} must be >= ${String(is.minimum)}`;
+        return is.origin === 'string' ? `${p} must not be empty` : `${p} must be >= ${String(is.minimum)}`;
       }
       if (is.code === 'too_big') return `${p} must be <= ${String(is.maximum)}`;
       return `${p}: ${is.message}`;

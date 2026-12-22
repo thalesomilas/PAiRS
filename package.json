@@ -855,6 +855,21 @@
     "typescript-eslint": "^8.64.0",
     "vitest": "^4.1.11",
     "web-tree-sitter": "^0.25.10",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "css-select": "^7.0.0",
+    "parse5": "^8.1.1",
+    "serialize-javascript": "^7.1.5",
+    "diff": "^9.0.0",
+    "@vscode/vsce": {
+      "glob": "^15.0.9",
+      "minimatch": "^11.0.21"
+    },
+    "@vscode/test-cli": {
+      "glob": "^15.0.9",
+      "minimatch": "^11.0.21"
+    }
   }
 }

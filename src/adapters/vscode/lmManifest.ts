@@ -29,14 +29,20 @@ export interface LmToolEntry {
   inputSchema: JsonSchema;
 }
 
+/** Zod 4 schema: `_def.type` names the kind ('object', 'number', 'optional', ...). */
 interface ZodLike {
   description?: string;
-  _def: Record<string, unknown> & { typeName?: string };
+  _def: Record<string, unknown> & { type?: string };
 }
 
-const isWrapper = (s: ZodLike): boolean => s._def.typeName === 'ZodOptional' || s._def.typeName === 'ZodDefault';
+/** A zod 4 number check (`.min()`, `.max()`, `.int()`) as stored in `_zod.def`. */
+interface ZodNumberCheck {
+  _zod: { def: { check: string; value?: number | bigint; format?: string } };
+}
 
-/** Peels ZodOptional/ZodDefault: the base schema, its description, and whether callers may omit it. */
+const isWrapper = (s: ZodLike): boolean => s._def.type === 'optional' || s._def.type === 'default';
+
+/** Peels optional/default: the base schema, its description, and whether callers may omit it. */
 function unwrap(schema: ZodLike): { base: ZodLike; optional: boolean; description?: string } {
   let s = schema;
   let optional = false;
@@ -56,9 +62,9 @@ function unwrap(schema: ZodLike): { base: ZodLike; optional: boolean; descriptio
  */
 export function toJsonSchema(schema: ZodLike): JsonSchema {
   const def = schema._def;
-  switch (def.typeName) {
-    case 'ZodObject': {
-      const shape = (def.shape as () => Record<string, ZodLike>)();
+  switch (def.type) {
+    case 'object': {
+      const shape = def.shape as Record<string, ZodLike>;
       const properties: Record<string, JsonSchema> = {};
       const required: string[] = [];
       for (const [key, value] of Object.entries(shape)) {
@@ -69,25 +75,27 @@ export function toJsonSchema(schema: ZodLike): JsonSchema {
       }
       return { type: 'object', properties, ...(required.length ? { required } : {}) };
     }
-    case 'ZodString':
+    case 'string':
       return { type: 'string' };
-    case 'ZodNumber': {
-      const checks = (def.checks as { kind: string; value?: number }[] | undefined) ?? [];
-      const out: JsonSchema = { type: checks.some((c) => c.kind === 'int') ? 'integer' : 'number' };
-      for (const c of checks) {
-        if (c.kind === 'min') out.minimum = c.value;
-        if (c.kind === 'max') out.maximum = c.value;
+    case 'number': {
+      const checks = (def.checks as ZodNumberCheck[] | undefined) ?? [];
+      const defs = checks.map((c) => c._zod.def);
+      const isInt = defs.some((d) => d.check === 'number_format' && d.format === 'safeint');
+      const out: JsonSchema = { type: isInt ? 'integer' : 'number' };
+      for (const d of defs) {
+        if (d.check === 'greater_than') out.minimum = Number(d.value);
+        if (d.check === 'less_than') out.maximum = Number(d.value);
       }
       return out;
     }
-    case 'ZodBoolean':
+    case 'boolean':
       return { type: 'boolean' };
-    case 'ZodEnum':
-      return { type: 'string', enum: [...(def.values as string[])] };
-    case 'ZodArray':
-      return { type: 'array', items: toJsonSchema(unwrap(def.type as ZodLike).base) };
+    case 'enum':
+      return { type: 'string', enum: Object.values(def.entries as Record<string, string>) };
+    case 'array':
+      return { type: 'array', items: toJsonSchema(unwrap(def.element as ZodLike).base) };
     default:
-      throw new Error(`lmManifest: unhandled zod type ${String(def.typeName)}`);
+      throw new Error(`lmManifest: unhandled zod type ${String(def.type)}`);
   }
 }
 
