@@ -7,6 +7,10 @@
 - `pairs files` reports unknown flags and extra positional arguments instead of silently ignoring them.
 - Module Map refreshes from the current index in place, keeping the existing diagram panel open.
 
+## 1.4.1
+
+- Security: `npm audit` reports no vulnerabilities. Runtime `zod` moves to 4.x (bundled into the extension), and dev-only tooling (`@vscode/vsce`, test runner) gets patched transitive dependencies. No user-facing behaviour change.
+
 ## 1.2.1
 
 - Packaging release; no user-facing changes beyond 1.2.0.
