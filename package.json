@@ -859,7 +859,6 @@
   },
   "overrides": {
     "css-what": "^8.1.0",
-    "css-select": "^7.0.0",
     "parse5": "^8.1.1",
     "serialize-javascript": "^7.1.5",
     "diff": "^9.0.0",
